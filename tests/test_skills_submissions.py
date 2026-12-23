@@ -16,7 +16,15 @@ from rb2.skills import SkillService, skills
 from rb2.skills.bundle import SKILL_FILE, SkillError
 from rb2.skills.company import CompanySkills, MirroredSkill, NameTaken, NoSuchSkill, NotAuthor
 from rb2.skills.store import InReview, SkillAlreadyExists
-from rb2.skills.submissions import PublishFailed, PullRequest, Submissions, SubmissionState
+from rb2.skills.submissions import (
+    NothingToSubmit,
+    NotPublishable,
+    PublishFailed,
+    PullRequest,
+    RunsCode,
+    Submissions,
+    SubmissionState,
+)
 
 SKILL_MD = b"---\ndescription: Reviews a pull request\n---\n\nRead the diff.\n"
 FILES = {SKILL_FILE: SKILL_MD, "references/checklist.md": b"- tests"}
@@ -509,7 +517,7 @@ async def test_publish_refuses_what_the_company_repos_refuse_before_a_pull_reque
 
     with pytest.raises(SkillError, match=reason) as refused:
         await submissions.publish(tenant, "alice", name)
-    assert type(refused.value) is SkillError
+    assert type(refused.value) is NotPublishable
     assert publisher.proposed == []
     assert await service.get(tenant, "alice", name) is not None
 
@@ -553,6 +561,41 @@ async def test_a_copy_of_a_marketplace_skill_can_be_deleted(
 
     assert await service.delete(tenant, "alice", "review") is True
     assert await company.get(tenant, "review") is not None
+
+
+async def test_check_names_the_kind_or_refuses_as_publish_would_and_opens_nothing(
+    submissions: Submissions, service: SkillService, company: CompanySkills, publisher: FakePublisher, tenant: str
+) -> None:
+    await service.import_files(tenant, "alice", "review", FILES)
+    assert await submissions.check(tenant, "alice", "review") == "publish"
+
+    await service.import_files(tenant, "alice", "runner", {**FILES, "scripts/run.sh": b"echo hi"})
+    with pytest.raises(RunsCode):
+        await submissions.check(tenant, "alice", "runner")
+
+    await company.sync(tenant, "contrib", "c1", [MirroredSkill("mine", FILES, "skills/mine")])
+    await company.set_author(tenant, "mine", "alice")
+    await submissions.edit(tenant, "alice", "mine")
+    with pytest.raises(NothingToSubmit):
+        await submissions.check(tenant, "alice", "mine")
+    assert publisher.proposed == []
+
+
+async def test_a_submission_carries_when_it_was_opened_and_when_its_state_last_changed(
+    submissions: Submissions, service: SkillService, publisher: FakePublisher, tenant: str
+) -> None:
+    await service.import_files(tenant, "alice", "review", FILES)
+    opened = await submissions.publish(tenant, "alice", "review")
+    assert opened.updated_at is not None
+    assert (await submissions.for_user(tenant, "alice"))["review"].updated_at == opened.updated_at
+
+    assert await submissions.refresh(tenant) == []
+    assert (await submissions.for_user(tenant, "alice"))["review"].updated_at == opened.updated_at
+
+    publisher.states[1] = "changes_requested"
+    [changed] = await submissions.refresh(tenant)
+    assert changed.updated_at is not None and changed.updated_at > opened.updated_at
+    assert (await submissions.for_user(tenant, "alice"))["review"].updated_at == changed.updated_at
 
 
 async def test_a_publish_that_a_rename_overtakes_writes_no_submission_and_logs_the_pull_request(

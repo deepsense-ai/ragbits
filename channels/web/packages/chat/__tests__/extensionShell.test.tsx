@@ -511,6 +511,21 @@ describe('shell surfaces', () => {
         expect(screen.getByTestId('wide.drawer')).not.toHaveClass('max-w-[1088px]')
     })
 
+    it.each(['panel', 'drawer', 'modal'] as const)(
+        'the %s body keeps room for the scrollbar, so content does not shift when it appears',
+        (kind) => {
+            render(
+                <div className="relative">
+                    <ShellSurface shell={new ShellSurfaces()} kind={kind} id={`gutter.${kind}`} open onClose={() => {}} title="Gutter" testId={`gutter.${kind}`}>
+                        <p>body</p>
+                    </ShellSurface>
+                </div>
+            )
+            const body = screen.getByText('body').parentElement
+            expect(body).toHaveClass('overflow-y-auto', '[scrollbar-gutter:stable]')
+        }
+    )
+
     it('the widget hands every plugin the same registry and its authorized open', async () => {
         vi.stubGlobal(
             'fetch',

@@ -1,13 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatStore } from '@ragbits/agui'
-import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
-import { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, newFileProblem, parseSkillsConfig, parseUiText, renameRefusal, skillTemplate, SkillsClient, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type SkillsUiText, type Submission } from '../src/api'
+import { ShellSurfaces, ToastProvider, type ChatPluginUiContext } from '@ragbits/chat'
+import { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, newFileProblem, parseSkillsConfig, parseUiText, renameRefusal, skillTemplate, SkillsClient, suggestName, type CompanySkill, type PublishCheck, type SkillDetail, type SkillSummary, type SkillsUiText, type Submission } from '../src/api'
 import plugin from '../src/index'
 import { SkillEditor, type SkillEditorState } from '../src/SkillEditor'
 import { invocationText, SkillPicker } from '../src/SkillPicker'
 import { SkillsPanel, tabSubtitle } from '../src/SkillsPanel'
 import { companyStatus, latestSync, personalStatus, relativeTime, syncTip } from '../src/status'
+import { refusalText, submitSteps } from '../src/submit'
 
 afterEach(() => {
     cleanup()
@@ -339,8 +340,8 @@ describe('SkillsPanel tabs', () => {
 })
 
 describe('tabSubtitle', () => {
-    it('points Personal to Submissions only when the server can publish', () => {
-        expect(tabSubtitle('personal', true)).toBe('Only you can see and use personal skills. To share one with your organization, submit it from Submissions.')
+    it('tells Personal how to share only when the server can publish', () => {
+        expect(tabSubtitle('personal', true)).toBe('Only you can see and use personal skills. To share one with your organization, submit it.')
         expect(tabSubtitle('personal', false)).toBe('Only you can see and use personal skills.')
         expect(tabSubtitle('core', false)).toBe('Core skills come from the Core team or with this app itself, and are on for everyone.')
     })
@@ -354,7 +355,7 @@ describe('tabSubtitle', () => {
         )
         const own = { ...ui, subtitles: { core: 'Ours.', personal: 'Yours alone.' } }
         expect(tabSubtitle('core', true, own)).toBe('Ours.')
-        expect(tabSubtitle('personal', true, own)).toBe('Yours alone. To share one with the company, submit it from Submissions.')
+        expect(tabSubtitle('personal', true, own)).toBe('Yours alone. To share one with the company, submit it.')
         expect(tabSubtitle('personal', false, own)).toBe('Yours alone.')
     })
 })
@@ -373,11 +374,13 @@ describe('SkillsPanel words from the config', () => {
         expect(screen.getByTestId('skill-shipped-brief')).toHaveTextContent('Northwind team')
     })
 
-    it('uses the review noun for the review link and its Manage entry', () => {
-        panel({ ui, company: [company({ mine: true, status: 'in_review', submission: submission({}) })], publishing: true })
+    it('uses the review noun for the review link and on Manage', () => {
+        panel({ ui, company: [company({ mine: true, status: 'in_review', submission: submission({}) })], publishing: true, onCheckPublish: checksBy({}) })
         openTab('Submissions')
         expect(screen.getByRole('link', { name: 'In review, open pull request #7' })).toHaveAttribute('href', 'https://github.test/pull/7')
-        expect(menuItems('refund')).toEqual(['Edit', 'Open pull request'])
+        fireEvent.click(screen.getByRole('button', { name: 'Open refund' }))
+        expect(screen.getByRole('link', { name: 'View pull request #7' })).toHaveTextContent('View pull request')
+        expect(screen.getByTestId('manage-review')).toHaveTextContent('What happens on pull request #7: reviewer comments, requested changes, approvals.')
     })
 
     it('names the organization where submitting is off', () => {
@@ -586,6 +589,16 @@ describe('SkillsClient copies', () => {
             ['http://api.test/api/skills/company/edit', { name: 'review', replace: true }],
             ['http://api.test/api/skills/company/fork', { name: 'house', new_name: 'house-copy', namespace: 'shipped' }],
         ])
+    })
+    it('asks the publish check with a GET that carries the name', async () => {
+        const answer: PublishCheck = { kind: null, refusal: 'runs_code', reason: 'it would run code' }
+        const fetch = vi.fn(async () => new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } }))
+        vi.stubGlobal('fetch', fetch)
+        const client = new SkillsClient('http://api.test', undefined, vi.fn())
+        expect(await client.checkPublish('a b')).toEqual(answer)
+        const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit | undefined]
+        expect(String(url)).toBe('http://api.test/api/skills/personal/publish/check?name=a%20b')
+        expect(init?.method ?? 'GET').toBe('GET')
     })
 })
 
@@ -820,13 +833,21 @@ describe('SkillsPanel submissions', () => {
         ['checks_failed', 'checks_failed', 'Checks failed'],
         ['not_accepted', 'declined', 'Declined'],
         ['removal_in_review', 'removal_in_review', 'In review'],
-    ] as const)('shows a company skill that is %s as %s, with nothing in the sync slot', (status, shown, label) => {
+    ] as const)('shows a company skill that is %s as %s, with no Not published pill', (status, shown, label) => {
         panel({ company: [company({ mine: true, status })], publishing: true })
         openTab('Submissions')
         const badge = screen.getByTestId('status-refund')
         expect(badge).toHaveAttribute('data-status', shown)
         expect(badge).toHaveTextContent(label)
+        // The author must act on these two: the whole badge is amber, not only its dot.
+        expect(badge.firstElementChild!.className.includes('border-warning')).toBe(['changes_requested', 'checks_failed'].includes(shown))
         expect(screen.queryByTestId('not-published-refund')).toBeNull()
+    })
+
+    it('shows the sync pill of the caller’s copy on their company skill’s row', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({ sync: 'personal_ahead' })] }, company: [company({ mine: true })], publishing: true })
+        openTab('Submissions')
+        expect(within(screen.getByTestId('submission-refund')).getByTestId('sync-refund')).toHaveTextContent('Out of sync')
     })
 
     it.each([
@@ -853,6 +874,31 @@ describe('SkillsPanel submissions', () => {
         expect(screen.getByTestId('status-refund')).not.toHaveAttribute('href')
     })
 
+    it('says submitting is not available when the server cannot publish', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({}) })] }, company: [company({ name: 'mine', mine: true })], publishing: false })
+        expect(screen.queryByTestId('tab-count-submissions')).toBeNull()
+        openTab('Submissions')
+        expectComingSoon(screen.getByTestId('submissions-submit'))
+        const placeholder = screen.getByTestId('submissions-unavailable')
+        expect(placeholder).toHaveTextContent('Submitting is not available here yet')
+        expect(placeholder).toHaveTextContent('We are working on it. Until then, your skills stay in Personal, and the marketplace shows the skills already shared in your organization.')
+        expect(rowNames('submission-')).toEqual([])
+    })
+})
+
+const passes: PublishCheck = { kind: 'publish', refusal: null, reason: null }
+const checksBy = (answers: Record<string, PublishCheck>) => vi.fn((name: string) => Promise.resolve(answers[name] ?? passes))
+const words = { ...DEFAULT_UI_TEXT, app_name: 'Northwind', review_noun: 'pull request', source_label: 'GitHub' }
+const toasted = (props: Partial<PanelProps>) => {
+    const view = render(
+        <ToastProvider>
+            <SkillsPanel {...baseProps()} {...props} />
+        </ToastProvider>
+    )
+    return view
+}
+
+describe('SkillsPanel submissions for a host without the publish check', () => {
     it('Submit lists the personal skills not in the marketplace and not waiting for a reviewer, and sends one', async () => {
         const onPublish = vi.fn().mockResolvedValue(undefined)
         panel({
@@ -888,7 +934,6 @@ describe('SkillsPanel submissions', () => {
         fireEvent.click(screen.getByRole('menuitem', { name: '/zeta' }))
         await waitFor(() => expect(onPublish).toHaveBeenCalledWith('zeta', ''))
     })
-
     it('Submit says when there is nothing to submit, and shows the reason a submission fails', async () => {
         const onPublish = vi.fn().mockRejectedValue(new Error('a company skill named refund already exists'))
         const { rerender } = panel({ listing: { format: 'f', limits, skills: [] }, company: [], publishing: true, onPublish })
@@ -906,7 +951,6 @@ describe('SkillsPanel submissions', () => {
         fireEvent.click(screen.getByRole('menuitem', { name: '/refund' }))
         expect(await screen.findByRole('alert')).toHaveTextContent('already exists')
     })
-
     it('Manage on a company skill edits it, then submits the new version with notes', async () => {
         const onEditCompany = vi.fn().mockResolvedValue(undefined)
         const onPublish = vi.fn().mockResolvedValue(undefined)
@@ -929,7 +973,6 @@ describe('SkillsPanel submissions', () => {
         await waitFor(() => expect(onPublish).toHaveBeenCalledWith('refund', 'Clearer steps'))
         expect(screen.queryByTestId('notes-refund')).toBeNull()
     })
-
     it('keeps the new-version form and its notes when the submission fails', async () => {
         const onPublish = vi.fn().mockRejectedValueOnce(new Error('pull request failed')).mockResolvedValueOnce(undefined)
         panel({ company: [company({ mine: true, draft: true })], publishing: true, onPublish, tab: 'submissions' })
@@ -943,27 +986,23 @@ describe('SkillsPanel submissions', () => {
         await waitFor(() => expect(screen.queryByTestId('notes-refund')).toBeNull())
         expect(onPublish).toHaveBeenLastCalledWith('refund', 'Clearer steps')
     })
-
     it('Manage on a company skill in review only opens its review', () => {
         panel({ company: [company({ mine: true, draft: true, status: 'in_review', submission: submission({ kind: 'version' }) })], publishing: true, onPublish: vi.fn(), onEditCompany: vi.fn() })
         openTab('Submissions')
         expect(menuItems('refund')).toEqual(['Open review'])
         expect(screen.getByRole('menuitem', { name: 'Open review' })).toHaveAttribute('href', 'https://github.test/pull/7')
     })
-
     it.each(['changes_requested', 'checks_failed'] as const)('Manage on a company skill whose new version is %s submits it again', (state) => {
         panel({ company: [company({ mine: true, draft: true, status: state, submission: submission({ state, kind: 'version' }) })], publishing: true, onPublish: vi.fn(), onEditCompany: vi.fn() })
         openTab('Submissions')
         expect(screen.getByTestId('status-refund')).toHaveAttribute('data-status', state)
         expect(menuItems('refund')).toEqual(['Submit new version', 'Open review'])
     })
-
     it('Manage is disabled when a company skill offers nothing', () => {
         panel({ company: [company({ mine: true, draft: true, submission: submission({ url: 'javascript:alert(1)' }) })], publishing: true })
         openTab('Submissions')
         expectBlocked(screen.getByTestId('manage-refund'), 'Nothing to do with this skill here yet.')
     })
-
     it('Manage on a first submission edits the personal skill and opens its review', () => {
         const onEdit = vi.fn()
         panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({}) })] }, company: [], publishing: true, onEdit })
@@ -973,16 +1012,452 @@ describe('SkillsPanel submissions', () => {
         fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
         expect(onEdit).toHaveBeenCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'refund' }) })
     })
+    it('toasts a submission whose host resolves onPublish to nothing', async () => {
+        const onPublish = vi.fn().mockResolvedValue(undefined)
+        toasted({ ui: words, listing: { format: 'f', limits, skills: [skill({})] }, company: [], publishing: true, onPublish, onCheckPublish: checksBy({}), tab: 'submissions' })
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        await waitFor(() => expect(screen.getByTestId('pick-refund')).not.toHaveAttribute('aria-disabled'))
+        fireEvent.click(screen.getByTestId('pick-refund'))
+        fireEvent.click(screen.getByTestId('skill-submit-confirm'))
+        await waitFor(() => expect(screen.queryByTestId('skill-submit')).toBeNull())
+        expect(onPublish).toHaveBeenCalledWith('refund', '')
+        expect(screen.getByRole('status')).toHaveTextContent('Pull request opened.')
+    })
+})
 
-    it('says submitting is not available when the server cannot publish', () => {
-        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({}) })] }, company: [company({ name: 'mine', mine: true })], publishing: false })
-        expect(screen.queryByTestId('tab-count-submissions')).toBeNull()
+describe('SkillsPanel submitting', () => {
+    it('New opens a pick of the personal skills; one the server would refuse is disabled with its reason', async () => {
+        const onCheckPublish = checksBy({
+            hooks: { kind: null, refusal: 'runs_code', reason: "'hooks' cannot be published because it would run code: hooks" },
+            taken: { kind: null, refusal: 'name_taken', reason: "a company skill is already called 'taken'" },
+            asked: { kind: null, refusal: 'in_review', reason: "'asked' is already in review" },
+            same: { kind: null, refusal: 'nothing_to_submit', reason: "nothing changed in 'same' since the company version" },
+        })
+        panel({
+            listing: { format: 'f', limits, skills: ['zeta', 'hooks', 'taken', 'asked', 'same'].map((name) => skill({ name, menu_name: name })) },
+            company: [company({ name: 'taken' }), company({ name: 'same', mine: true, version: 2 })],
+            publishing: true,
+            onPublish: vi.fn(),
+            onCheckPublish,
+            tab: 'submissions',
+        })
+        const submit = screen.getByTestId('submissions-submit')
+        expect(submit).toHaveAttribute('data-variant', 'solid')
+        fireEvent.click(submit)
+        expect(screen.getByRole('heading', { name: 'Submit a personal skill' })).toBeInTheDocument()
+        expect(rowNames('pick-').filter((id) => !id.startsWith('reason-'))).toEqual(['asked', 'hooks', 'same', 'taken', 'zeta'])
+        expect(screen.getByTestId('pick-zeta')).toHaveAttribute('aria-disabled', 'true')
+        expect(screen.getByTestId('pick-reason-zeta')).toHaveTextContent('Checking whether it can be submitted…')
+        await waitFor(() => expect(screen.getByTestId('pick-zeta')).not.toHaveAttribute('aria-disabled'))
+        expect(screen.getByTestId('pick-hooks')).toHaveAccessibleDescription('Not allowed: skills that run scripts cannot be submitted yet.')
+        expect(screen.getByTestId('pick-taken')).toHaveAccessibleDescription('A marketplace skill has this name, so you cannot submit yours. Rename it to submit it.')
+        expect(screen.getByTestId('pick-asked')).toHaveAccessibleDescription('Not allowed: it is in review already.')
+        expect(screen.getByTestId('pick-same')).toHaveAccessibleDescription('Nothing to submit: your copy is the same as version 2.')
+        expect(onCheckPublish).toHaveBeenCalledTimes(5)
+
+        fireEvent.click(screen.getByTestId('pick-hooks'))
+        expect(screen.getByTestId('skill-pick')).toBeInTheDocument()
+        fireEvent.click(screen.getByTestId('pick-zeta'))
+        expect(screen.queryByTestId('skill-pick')).toBeNull()
+        expect(screen.getByRole('heading', { name: 'Submit zeta' })).toBeInTheDocument()
+        fireEvent.click(screen.getByTestId('skill-submit-back'))
+        expect(await screen.findByTestId('skill-pick')).toBeInTheDocument()
+    })
+
+    it('the pick runs at most four checks at once, checks names added while open, and a failed check leaves the row usable', async () => {
+        const pending: { name: string; resolve: (answer: PublishCheck) => void; reject: (error: Error) => void }[] = []
+        const onCheckPublish = vi.fn(
+            (name: string) =>
+                new Promise<PublishCheck>((resolve, reject) => {
+                    pending.push({ name, resolve, reject })
+                })
+        )
+        const names = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']
+        const props = (list: string[]): Partial<PanelProps> => ({
+            listing: { format: 'f', limits, skills: list.map((name) => skill({ name, menu_name: name })) },
+            company: [],
+            publishing: true,
+            onPublish: vi.fn(),
+            onCheckPublish,
+            tab: 'submissions',
+        })
+        const { rerender } = panel(props(names))
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        expect(onCheckPublish).toHaveBeenCalledTimes(4)
+        await act(async () => pending[0].resolve(passes))
+        expect(onCheckPublish).toHaveBeenCalledTimes(5)
+        await act(async () => pending[1].reject(new Error('network down')))
+        expect(onCheckPublish).toHaveBeenCalledTimes(6)
+        expect(screen.getByTestId('pick-a2')).not.toHaveAttribute('aria-disabled')
+        expect(screen.queryByTestId('pick-reason-a2')).toBeNull()
+
+        rerender(props([...names, 'b7']))
+        await act(async () => {
+            for (const call of pending.slice(2)) call.resolve(passes)
+        })
+        await act(async () => {
+            for (const call of pending.slice(6)) call.resolve(passes)
+        })
+        expect(onCheckPublish.mock.calls.map(([name]) => name).sort()).toEqual([...names, 'b7'])
+        expect(screen.queryByText('Checking whether it can be submitted…')).toBeNull()
+        expect(screen.getByTestId('pick-b7')).not.toHaveAttribute('aria-disabled')
+    })
+
+    it('disables Back and Cancel while a Submit runs, and frees them when it is refused', async () => {
+        let refuse: (error: Error) => void = () => {}
+        const onPublish = vi.fn(
+            () =>
+                new Promise<Submission>((_, reject) => {
+                    refuse = reject
+                })
+        )
+        toasted({ ui: words, listing: { format: 'f', limits, skills: [skill({})] }, company: [], publishing: true, onPublish, onCheckPublish: checksBy({}), tab: 'submissions' })
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        await waitFor(() => expect(screen.getByTestId('pick-refund')).not.toHaveAttribute('aria-disabled'))
+        fireEvent.click(screen.getByTestId('pick-refund'))
+        fireEvent.click(screen.getByTestId('skill-submit-confirm'))
+        await waitFor(() => expect(screen.getByTestId('skill-submit-back')).toBeDisabled())
+        expect(screen.getByTestId('skill-submit-confirm')).toBeDisabled()
+        fireEvent.click(screen.getByTestId('skill-submit-back'))
+        expect(screen.getByTestId('skill-submit')).toBeInTheDocument()
+        await act(async () => refuse(new Error('could not open the pull request: RuntimeError')))
+        expect(await screen.findByTestId('skill-submit-error')).toBeInTheDocument()
+        expect(screen.getByTestId('skill-submit-back')).not.toBeDisabled()
+        fireEvent.click(screen.getByTestId('skill-submit-back'))
+        expect(await screen.findByTestId('skill-pick')).toBeInTheDocument()
+    })
+
+    it('offers Rename on a pick row whose name a marketplace skill took, and opens the editor on its Name', async () => {
+        const onEdit = vi.fn()
+        panel({
+            listing: { format: 'f', limits, skills: ['taken', 'zeta'].map((name) => skill({ name, menu_name: name })) },
+            company: [company({ name: 'taken' })],
+            publishing: true,
+            onPublish: vi.fn(),
+            onCheckPublish: checksBy({ taken: { kind: null, refusal: 'name_taken', reason: "a company skill is already called 'taken'" } }),
+            onEdit,
+            tab: 'submissions',
+        })
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        const rename = await screen.findByRole('button', { name: 'Rename taken' })
+        expect(screen.getByTestId('pick-taken')).toHaveAccessibleDescription('A marketplace skill has this name, so you cannot submit yours. Rename it to submit it.')
+        expect(screen.queryByRole('button', { name: 'Rename zeta' })).toBeNull()
+        fireEvent.click(rename)
+        expect(onEdit).toHaveBeenCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'taken' }), focus: 'name' })
+        expect(screen.queryByTestId('skill-pick')).toBeNull()
+    })
+
+    it('offers Rename on a pick row for every refusal that says to rename, also with no marketplace skill of that name', async () => {
+        const onEdit = vi.fn()
+        panel({
+            listing: { format: 'f', limits, skills: ['busy', 'pr_review', 'long', 'zeta'].map((name) => skill({ name, menu_name: name })) },
+            company: [],
+            publishing: true,
+            onPublish: vi.fn(),
+            onCheckPublish: checksBy({
+                busy: { kind: null, refusal: 'name_taken', reason: "someone else's skill called 'busy' is already in review" },
+                pr_review: { kind: null, refusal: 'not_publishable', reason: 'x', rule: 'underscore' },
+                long: { kind: null, refusal: 'not_publishable', reason: 'x', rule: 'description_too_long' },
+            }),
+            onEdit,
+            tab: 'submissions',
+        })
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        await screen.findByRole('button', { name: 'Rename busy' })
+        expect(screen.getByRole('button', { name: 'Rename pr_review' })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Rename long' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Rename zeta' })).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Rename pr_review' }))
+        expect(onEdit).toHaveBeenCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'pr_review' }), focus: 'name' })
+    })
+
+    it('the pick says when there is no personal skill to submit', () => {
+        panel({ listing: { format: 'f', limits, skills: [] }, company: [], publishing: true, onPublish: vi.fn(), onCheckPublish: checksBy({}), tab: 'submissions' })
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        expect(screen.getByTestId('skill-pick-none')).toHaveTextContent('Nothing to submit: you have no personal skills. Make one in Personal first.')
+        fireEvent.click(screen.getByTestId('skill-pick-cancel'))
+        expect(screen.queryByTestId('skill-pick')).toBeNull()
+    })
+
+    it('the Submit dialog lists its steps in the app’s words, with a Preview to come and an optional note', async () => {
+        panel({ ui: words, listing: { format: 'f', limits, skills: [skill({})] }, company: [], publishing: true, onPublish: vi.fn(), onCheckPublish: checksBy({}), tab: 'submissions' })
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        await waitFor(() => expect(screen.getByTestId('pick-refund')).not.toHaveAttribute('aria-disabled'))
+        fireEvent.click(screen.getByTestId('pick-refund'))
+        const steps = screen.getByTestId('skill-submit-steps')
+        expect(steps.tagName).toBe('OL')
+        expect(within(steps).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+            '01Northwind opens a pull request for you. Your name is in its description.',
+            '02A reviewer checks it. Submissions shows In review until then.',
+            '03After the merge, the skill is in the marketplace and anyone can switch it on.',
+        ])
+        expect(screen.getByTestId('skill-submit-preview')).toHaveTextContent('Coming soon. You will see what goes into the pull request before you submit.')
+        expect(screen.getByLabelText(/Note for reviewers/)).toHaveAttribute('placeholder', 'What changed and why')
+        expect(screen.getByText('(optional, added to the pull request)')).toBeInTheDocument()
+    })
+
+    it('words the steps of a new version and of an update to an open pull request, neutral without a config', () => {
+        expect(submitSteps({ name: 'refund', kind: 'version', version: 3, openPull: null }, DEFAULT_UI_TEXT)).toEqual([
+            'This app opens a review for you. Your name is in its description.',
+            'A reviewer checks it. Submissions shows In review; the marketplace keeps version 3 until then.',
+            'After the merge, everyone who has it on gets version 4. Your personal copy is In sync again.',
+        ])
+        expect(submitSteps({ name: 'refund', kind: 'publish', version: null, openPull: submission({ number: 41 }) }, words)[0]).toBe('Updates pull request #41.')
+    })
+
+    it('after Submit, toasts the pull request it opened; a refusal stays in the dialog with the note kept', async () => {
+        const onPublish = vi.fn().mockRejectedValueOnce(new Error('could not open the pull request: RuntimeError')).mockResolvedValueOnce(submission({ number: 42 }))
+        toasted({ ui: words, listing: { format: 'f', limits, skills: [skill({})] }, company: [], publishing: true, onPublish, onCheckPublish: checksBy({}), tab: 'submissions' })
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        await waitFor(() => expect(screen.getByTestId('pick-refund')).not.toHaveAttribute('aria-disabled'))
+        fireEvent.click(screen.getByTestId('pick-refund'))
+        fireEvent.change(screen.getByTestId('skill-submit-notes'), { target: { value: ' Clearer steps ' } })
+        fireEvent.click(screen.getByTestId('skill-submit-confirm'))
+        expect(await screen.findByTestId('skill-submit-error')).toHaveTextContent('could not open the pull request: RuntimeError')
+        expect(screen.getByTestId('skill-submit-notes')).toHaveValue(' Clearer steps ')
+        fireEvent.click(screen.getByTestId('skill-submit-confirm'))
+        await waitFor(() => expect(screen.queryByTestId('skill-submit')).toBeNull())
+        expect(onPublish).toHaveBeenLastCalledWith('refund', 'Clearer steps')
+        expect(screen.getByRole('status')).toHaveTextContent('Pull request #42 opened.')
+    })
+
+    it('offers Submit into the caller’s own open pull request, says so, and toasts that it was updated', async () => {
+        for (const state of ['open', 'changes_requested', 'checks_failed'] as const) {
+            const onPublish = vi.fn().mockResolvedValue(submission({ number: 7, state: 'open' }))
+            toasted({
+                ui: words,
+                listing: { format: 'f', limits, skills: [skill({ sync: 'personal_ahead', submission: submission({ state, kind: 'version' }) })] },
+                company: [company({ mine: true, version: 3 })],
+                publishing: true,
+                onPublish,
+                onCheckPublish: checksBy({ refund: { kind: 'version', refusal: null, reason: null } }),
+                page: { namespace: 'personal', name: 'refund', from: 'submissions', view: 'manage' },
+            })
+            await waitFor(() => expect(screen.getByTestId('manage-submit')).not.toHaveAttribute('aria-disabled'))
+            expect(screen.getByTestId('manage-submit')).toHaveAccessibleDescription('Updates pull request #7.')
+            fireEvent.click(screen.getByTestId('manage-submit'))
+            expect(screen.getByRole('heading', { name: 'Submit a new version of refund' })).toBeInTheDocument()
+            expect(within(screen.getByTestId('skill-submit-steps')).getAllByRole('listitem')[0]).toHaveTextContent('Updates pull request #7.')
+            fireEvent.click(screen.getByTestId('skill-submit-confirm'))
+            await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Pull request #7 updated.'))
+            cleanup()
+        }
+    })
+
+    it('shows the server’s refusal as the reason while it refuses a Submit into an open pull request', async () => {
+        panel({
+            listing: { format: 'f', limits, skills: [skill({ sync: 'personal_ahead', submission: submission({ state: 'changes_requested', kind: 'version' }) })] },
+            company: [company({ mine: true, status: 'changes_requested', submission: submission({ state: 'changes_requested', kind: 'version' }) })],
+            publishing: true,
+            onPublish: vi.fn(),
+            onCheckPublish: checksBy({ refund: { kind: null, refusal: 'in_review', reason: "'refund' is already in review" } }),
+            page: { namespace: 'personal', name: 'refund', from: 'submissions', view: 'manage' },
+        })
+        await waitFor(() => expectBlocked(screen.getByTestId('manage-submit'), 'Not allowed: it is in review already.'))
+    })
+
+    it('words each refusal, falling back to the server’s own sentence', () => {
+        const refused = (refusal: PublishCheck['refusal'], reason: string | null = null, rule: PublishCheck['rule'] = null) => refusalText({ kind: null, refusal, reason, rule }, null)
+        expect(refused(null)).toBeNull()
+        expect(refused('publishing_off')).toBe('Coming soon')
+        expect(refused('not_found')).toBe('Nothing to submit: you have no personal copy. Pull makes one.')
+        expect(refused('nothing_to_submit')).toBe('Nothing to submit: your copy is the same as the marketplace version.')
+        expect(refused('in_review', "'refund' is already in review")).toBe('Not allowed: it is in review already.')
+        expect(refused('merged', "'refund' is merged and reaches the marketplace soon")).toBe('Nothing to submit: it is merged and reaches the marketplace soon.')
+        expect(refused('name_taken', "someone else's skill called 'refund' is already in review")).toBe("Not allowed: someone else's skill of this name is in review. Rename yours to submit it.")
+        expect(refused('not_publishable', 'x', 'underscore')).toBe('Not allowed: the marketplace takes no _ in a name. Rename it with - instead to submit it.')
+        expect(refused('not_publishable', 'x', 'double_hyphen')).toBe('Not allowed: the marketplace takes no -- in a name. Rename it to submit it.')
+        expect(refused('not_publishable', 'x', 'reserved_word')).toBe('Not allowed: the marketplace takes no name with “claude” or “anthropic” in it. Rename it to submit it.')
+        expect(refused('not_publishable', 'x', 'description_too_long')).toBe('Not allowed: the description is longer than the marketplace takes (1024 characters). Shorten it to submit it.')
+        expect(refusalText({ kind: null, refusal: 'not_publishable', reason: 'x', rule: 'description_too_long', max_description_chars: 500 }, null)).toBe(
+            'Not allowed: the description is longer than the marketplace takes (500 characters). Shorten it to submit it.'
+        )
+        // Only a refusal the panel has no words for shows the server's own sentence.
+        expect(refused('not_publishable', "'a_b' cannot be published: something new")).toBe("Not allowed: 'a_b' cannot be published: something new.")
+    })
+})
+
+describe('Manage', () => {
+    const manage = (props: Partial<PanelProps>) =>
+        panel({ ui: words, publishing: true, onPublish: vi.fn(), page: { namespace: 'personal', name: 'refund', from: 'submissions', view: 'manage' }, ...props })
+    // The one blue button of the page: a solid one outside the version switch.
+    const primary = () => Array.from(screen.getByTestId('manage-page').querySelectorAll<HTMLElement>('[data-variant="solid"]'))
+
+    it('opens from a Submissions row and goes back to Submissions', () => {
+        const onPageChange = vi.fn()
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({}) })] }, company: [], publishing: true, onPageChange, onCheckPublish: checksBy({}) })
         openTab('Submissions')
-        expectComingSoon(screen.getByTestId('submissions-submit'))
-        const placeholder = screen.getByTestId('submissions-unavailable')
-        expect(placeholder).toHaveTextContent('Submitting is not available here yet')
-        expect(placeholder).toHaveTextContent('We are working on it. Until then, your skills stay in Personal, and the marketplace shows the skills already shared in your organization.')
-        expect(rowNames('submission-')).toEqual([])
+        fireEvent.click(within(screen.getByTestId('submission-refund')).getByRole('button', { name: 'Open refund' }))
+        expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'personal', name: 'refund', from: 'submissions', view: 'manage' })
+        expect(screen.getByTestId('manage-page')).toBeInTheDocument()
+        expect(screen.getByTestId('version-submission')).toHaveAttribute('aria-current', 'page')
+        fireEvent.click(screen.getByRole('button', { name: 'Back to Submissions' }))
+        expect(screen.queryByTestId('manage-page')).toBeNull()
+        expect(screen.getByTestId('submission-refund')).toBeInTheDocument()
+    })
+
+    it('shows a first submission in review: Edit blue, no marketplace side yet, and the review to come', () => {
+        manage({ listing: { format: 'f', limits, skills: [skill({ submission: submission({}) })] }, company: [] })
+        expect(screen.getByTestId('manage-personal-state')).toHaveTextContent('Changed')
+        expect(screen.getByTestId('manage-marketplace-state')).toHaveTextContent('Not in the marketplace yet')
+        expect(screen.getByTestId('manage-marketplace')).toHaveTextContent('It appears after a reviewer merges it.')
+        expect(primary().map((element) => element.textContent)).toEqual(['Edit'])
+        expectBlocked(screen.getByTestId('manage-pull'), 'Nothing to pull: it is not in the marketplace yet.')
+        expectComingSoon(screen.getByTestId('manage-remove'))
+        expectBlocked(screen.getByTestId('version-company'), 'Nothing to show: it is not in the marketplace yet.')
+        expect(screen.getByTestId('manage-review')).toHaveTextContent('Coming soon. Until then, open the pull request on GitHub.')
+        expect(screen.getByTestId('manage-view-pull')).toHaveAttribute('href', 'https://github.test/pull/7')
+        expect(screen.getByTestId('manage-page')).toHaveTextContent('Going back to an older version will come later.')
+        expect(screen.queryByRole('table')).toBeNull()
+    })
+
+    it.each(['changes_requested', 'checks_failed'] as const)('makes View pull request the blue button and the status amber when %s', (state) => {
+        manage({
+            listing: { format: 'f', limits, skills: [skill({ sync: 'personal_ahead', submission: submission({ state, kind: 'version' }) })] },
+            company: [company({ mine: true, status: state, submission: submission({ state, kind: 'version' }) })],
+        })
+        expect(screen.getByTestId('manage-view-pull')).toHaveAttribute('data-variant', 'solid')
+        expect(primary().map((element) => element.textContent)).toEqual(['View pull request'])
+        expect(screen.getByTestId('status-refund').firstElementChild!.className).toContain('border-warning')
+    })
+
+    it('makes Submit blue for a copy that differs, with hovers on Submit and Pull, and asks before Pull', async () => {
+        const onPull = vi.fn().mockResolvedValue(undefined)
+        manage({ listing: { format: 'f', limits, skills: [skill({ sync: 'personal_ahead', updated_at: new Date().toISOString() })] }, company: [company({ mine: true, version: 3 })], onPull })
+        expect(screen.getByTestId('manage-personal-state')).toHaveTextContent('Changed just now')
+        expect(screen.getByTestId('manage-marketplace-state')).toHaveTextContent('Version 3')
+        expect(screen.getByTestId('manage-marketplace')).toHaveTextContent('What everyone in your organization uses.')
+        expect(primary().map((element) => element.textContent)).toEqual(['Submit'])
+        expect(screen.getByTestId('manage-submit')).toHaveAccessibleDescription('Send your changes for review as version 4.')
+        expect(screen.getByTestId('manage-pull')).toHaveAccessibleDescription('Replace your personal copy with version 3 from the marketplace.')
+        expect(screen.getByTestId('manage-review')).toHaveTextContent('No open pull request.Submit your changes to open one.')
+        expect(screen.queryByTestId('manage-view-pull')).toBeNull()
+        fireEvent.click(screen.getByTestId('manage-pull'))
+        expect(await screen.findByText('Your personal copy is replaced with version 3 from the marketplace. Your changes in it are lost.')).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm pull refund' }))
+        await waitFor(() => expect(onPull).toHaveBeenCalledWith('refund'))
+    })
+
+    it('keeps Submit busy while the check loads, never enabled before it says no', async () => {
+        let answer: (check: PublishCheck) => void = () => {}
+        const onCheckPublish = vi.fn(
+            () =>
+                new Promise<PublishCheck>((resolve) => {
+                    answer = resolve
+                })
+        )
+        manage({ listing: { format: 'f', limits, skills: [skill({ sync: 'personal_ahead' })] }, company: [company({ mine: true, version: 3 })], onCheckPublish })
+        const loading = screen.getByTestId('manage-submit')
+        expect(loading).toBeDisabled()
+        expect(loading).toHaveAttribute('aria-busy', 'true')
+        expect(loading).toHaveAccessibleDescription('Checking whether it can be submitted…')
+        await act(async () => answer({ kind: null, refusal: 'runs_code', reason: 'it would run code' }))
+        expectBlocked(screen.getByTestId('manage-submit'), 'Not allowed: skills that run scripts cannot be submitted yet.')
+        cleanup()
+        manage({ listing: { format: 'f', limits, skills: [skill({ sync: 'personal_ahead' })] }, company: [company({ mine: true, version: 3 })], onCheckPublish })
+        await act(async () => answer({ kind: 'version', refusal: null, reason: null }))
+        expect(screen.getByTestId('manage-submit')).not.toBeDisabled()
+        expect(screen.getByTestId('manage-submit')).not.toHaveAttribute('aria-busy')
+    })
+
+    it('makes Edit blue for a copy in sync, and blocks Submit and Pull with their reasons', async () => {
+        manage({
+            listing: { format: 'f', limits, skills: [skill({ sync: 'in_sync' })] },
+            company: [company({ mine: true, version: 3 })],
+            onPull: vi.fn(),
+            onCheckPublish: checksBy({ refund: { kind: null, refusal: 'nothing_to_submit', reason: "nothing changed in 'refund' since the company version" } }),
+        })
+        expect(screen.getByTestId('manage-personal-state')).toHaveTextContent('Same as version 3')
+        expect(primary().map((element) => element.textContent)).toEqual(['Edit'])
+        expectBlocked(screen.getByTestId('manage-pull'), 'Nothing to pull: your copy is the same as version 3.')
+        await waitFor(() => expectBlocked(screen.getByTestId('manage-submit'), 'Nothing to submit: your copy is the same as version 3.'))
+    })
+
+    it('makes Pull blue when only the marketplace moved on', () => {
+        manage({ listing: { format: 'f', limits, skills: [skill({ sync: 'marketplace_newer' })] }, company: [company({ mine: true, version: 4 })], onPull: vi.fn() })
+        expect(primary().map((element) => element.textContent)).toEqual(['Pull'])
+    })
+
+    it('without a personal copy, Pull is blue and makes one at once, Edit is blocked and Personal says there is none', async () => {
+        const onEditCompany = vi.fn().mockResolvedValue(undefined)
+        const onPull = vi.fn().mockResolvedValue(undefined)
+        manage({ listing: { format: 'f', limits, skills: [] }, company: [company({ mine: true })], onEditCompany, onPull, page: { namespace: 'company', name: 'refund', from: 'submissions', view: 'manage' } })
+        expect(screen.getByTestId('manage-personal-state')).toHaveTextContent('No personal copy')
+        expectBlocked(screen.getByTestId('version-personal'), 'Nothing to show: you have no personal copy. Pull makes one.')
+        expectBlocked(screen.getByTestId('manage-submit'), 'Nothing to submit: you have no personal copy. Pull makes one.')
+        expectBlocked(screen.getByTestId('manage-edit'), 'Nothing to edit: you have no personal copy. Pull makes one.')
+        expect(primary().map((element) => element.textContent)).toEqual(['Pull'])
+        expect(screen.getByTestId('manage-pull')).toHaveAccessibleDescription('Make your personal copy from version 3 in the marketplace.')
+        fireEvent.click(screen.getByTestId('manage-pull'))
+        await waitFor(() => expect(onPull).toHaveBeenCalledWith('refund'))
+        expect(screen.queryByText(/Pull version/)).toBeNull()
+        expect(onEditCompany).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        ['merged', 'Pull request #7 is merged.', 'The marketplace shows version 4 after the next sync.'],
+        ['closed', 'Pull request #7 was closed.', "Read the reviewer's comments, change your copy and submit it again."],
+    ] as const)('says what happened to a %s pull request', (state, title, text) => {
+        manage({ listing: { format: 'f', limits, skills: [skill({ sync: 'personal_ahead', submission: submission({ state, kind: 'version' }) })] }, company: [company({ mine: true, version: 3 })] })
+        expect(screen.getByTestId('manage-review')).toHaveTextContent(`${title}${text}`)
+    })
+
+    describe('in the skill page layout', () => {
+        const onLoadSkill = vi.fn().mockResolvedValue({ ...skill({}), body: 'Body.', skill_md: 'Body.', frontmatter: {} })
+        const header = () => {
+            const badge = screen.getByTestId('status-refund')
+            return {
+                title: screen.getByRole('heading', { level: 3, name: 'refund' }).hasAttribute('data-page-title'),
+                tags: screen.getByTestId('page-tags').textContent,
+                switch: within(screen.getByTestId('page-actions')).queryByTestId('version-switch') !== null,
+                status: [badge.dataset.status, badge.getAttribute('href')],
+            }
+        }
+        const sides = [
+            { namespace: 'company', name: 'refund', from: 'submissions' },
+            { namespace: 'personal', name: 'refund', from: 'submissions' },
+            { namespace: 'personal', name: 'refund', from: 'submissions', view: 'manage' },
+        ] as const
+
+        it('puts Review in the main column and the two cards in the side column', () => {
+            manage({ listing: { format: 'f', limits, skills: [skill({ sync: 'personal_ahead' })] }, company: [company({ mine: true })] })
+            const grid = within(screen.getByTestId('manage-page')).getByTestId('page-grid')
+            expect(within(within(grid).getByTestId('page-main')).getByRole('region', { name: 'Review' })).toContainElement(screen.getByTestId('manage-review'))
+            expect(within(within(grid).getByTestId('page-main')).getByText('Going back to an older version will come later.')).toBeInTheDocument()
+            expect(within(within(grid).getByTestId('page-side')).getAllByRole('region').map((section) => section.dataset.testid)).toEqual(['manage-personal', 'manage-marketplace'])
+        })
+
+        it('has the same header as the Marketplace and Personal sides of a copy', () => {
+            const listing = { format: 'f', limits, skills: [skill({ sync: 'personal_ahead', tags: ['Finance'], submission: submission({ number: 9, url: 'https://github.test/pull/9', kind: 'version' }) })] }
+            const own = company({ mine: true, status: 'in_review', tags: ['Finance'], submission: submission({ number: 8, url: 'https://github.test/pull/8', kind: 'version' }) })
+            const seen = sides.map((page) => {
+                manage({ listing, company: [own], onLoadSkill, page })
+                const shown = header()
+                cleanup()
+                return shown
+            })
+            expect(seen).toEqual(Array(3).fill({ title: true, tags: 'Finance', switch: true, status: ['in_review', 'https://github.test/pull/9'] }))
+        })
+
+        it('has the same status on a first submission’s Personal side', () => {
+            const listing = { format: 'f', limits, skills: [skill({ tags: ['Finance'], submission: submission({}) })] }
+            const seen = sides.slice(1).map((page) => {
+                manage({ listing, company: [], onLoadSkill, page })
+                const shown = header()
+                cleanup()
+                return shown
+            })
+            expect(seen).toEqual(Array(2).fill({ title: true, tags: 'Finance', switch: true, status: ['in_review', 'https://github.test/pull/7'] }))
+        })
+    })
+
+    it('switches to the Marketplace and Personal sides, keeping the back link to Submissions', () => {
+        const onPageChange = vi.fn()
+        manage({ listing: { format: 'f', limits, skills: [skill({ sync: 'in_sync' })] }, company: [company({ mine: true })], onPageChange })
+        fireEvent.click(screen.getByTestId('version-company'))
+        expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'company', name: 'refund', from: 'submissions' })
+        fireEvent.click(screen.getByTestId('version-personal'))
+        expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'personal', name: 'refund', from: 'submissions' })
     })
 })
 
@@ -1125,7 +1600,7 @@ describe('SkillsPanel on a host without pages', () => {
 
 describe('SkillsPanel tab row and toolbar', () => {
     it('puts each tab’s actions in the tab row', () => {
-        panel({ company: [company({ synced_at: '2026-12-15T11:00:00Z' })], onShowCompany: vi.fn(), publishing: true, onPublish: vi.fn() })
+        panel({ company: [company({ synced_at: '2026-12-15T11:00:00Z' })], onShowCompany: vi.fn(), publishing: true, onPublish: vi.fn(), onCheckPublish: checksBy({}) })
         expect(tabActions()).toEqual(['Refresh'])
         expect(screen.getByTestId('company-synced')).toBeInTheDocument()
         openTab('Core')
@@ -1136,7 +1611,7 @@ describe('SkillsPanel tab row and toolbar', () => {
         expect(tabActions()).toEqual(['Refresh', 'New'])
         expect(screen.getByTestId('company-synced')).toBeInTheDocument()
         fireEvent.click(screen.getByRole('button', { name: 'New submission' }))
-        expect(screen.getByRole('menuitem', { name: 'No personal skills to submit' })).toBeInTheDocument()
+        expect(screen.getByTestId('skill-pick-none')).toHaveTextContent('Nothing to submit: you have no personal skills.')
     })
 
     it('keeps Submissions’ New in the tab row, with its reason, when submitting is off or the list is loading', () => {
@@ -1687,9 +2162,10 @@ describe('SkillPage copies and forks', () => {
         expect(screen.getByTestId('sync-refund')).toHaveAccessibleDescription('The marketplace has a newer version (3). Pull it to update your personal copy.')
         expect(within(screen.getByTestId('page-about')).getAllByRole('definition').map((value) => value.textContent)).toEqual(['You', 'Copy of version 2'])
         expect(screen.getByTestId('version-personal')).toHaveAttribute('aria-current', 'page')
-        expect(screen.queryByTestId('version-submission')).toBeNull()
         fireEvent.click(screen.getByTestId('version-company'))
         expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'company', name: 'refund', from: 'personal' })
+        fireEvent.click(screen.getByTestId('version-submission'))
+        expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'personal', name: 'refund', from: 'personal', view: 'manage' })
     })
 
     it('opens the sync tooltip below the pill on the page, so the header does not cut it off', () => {
@@ -1742,8 +2218,19 @@ describe('SkillPage copies and forks', () => {
         expect(screen.getByTestId('page-delete')).not.toHaveAttribute('aria-disabled')
     })
 
+    it('says Submission is coming soon on the version switch where submitting is off', () => {
+        personalPage({ listing: { format: 'f', limits, skills: [copy()] }, company: [company({ mine: true, version: 3 })], publishing: false })
+        expectComingSoon(screen.getByTestId('version-submission'))
+    })
+
+    it('gives a first submission’s page the version switch, with no Marketplace side yet', () => {
+        personalPage({ listing: { format: 'f', limits, skills: [skill({ submission: submission({}) })] }, company: [], publishing: true, onPublish: vi.fn() })
+        expect(screen.getByTestId('version-personal')).toHaveAttribute('aria-current', 'page')
+        expectBlocked(screen.getByTestId('version-company'), 'Nothing to show: it is not in the marketplace yet.')
+    })
+
     it('gives a skill only in Personal Submit, blocked with its reason when it cannot be submitted', async () => {
-        const onPublish = vi.fn().mockResolvedValue(undefined)
+        const onPublish = vi.fn().mockResolvedValue(submission({ number: 8 }))
         const reasonFor = (over: Partial<SkillSummary>, props: Partial<PanelProps> = {}) => {
             personalPage({ listing: { format: 'f', limits, skills: [skill(over)] }, publishing: true, onPublish, ...props })
             const button = screen.getByTestId('page-submit')
@@ -1753,9 +2240,14 @@ describe('SkillPage copies and forks', () => {
         }
         expect(reasonFor({}, { publishing: false })).toBe('Coming soon')
         expect(reasonFor({ unavailable: [{ kind: 'scripts', detail: 'scripts/run.sh', executes: true }] })).toBe('Not allowed: skills that run scripts cannot be submitted yet.')
-        expect(reasonFor({ submission: submission({ state: 'open' }) })).toBe('Not allowed: it is in review already.')
-        expect(reasonFor({ submission: submission({ state: 'changes_requested' }) })).toBeNull()
-        expect(reasonFor({ submission: submission({ state: 'checks_failed' }) })).toBeNull()
+        expect(reasonFor({ submission: submission({ state: 'merged' }) })).toBe('Nothing to submit: it is merged and reaches the marketplace soon.')
+        // In review is offered: the Submit updates the open pull request, unless the server says no.
+        expect(reasonFor({ submission: submission({ state: 'open' }) })).toBeNull()
+        const refusing = vi.fn().mockResolvedValue({ kind: null, refusal: 'in_review', reason: "'refund' is already in review" })
+        personalPage({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state: 'open' }) })] }, publishing: true, onPublish, onCheckPublish: refusing })
+        await waitFor(() => expectBlocked(screen.getByTestId('page-submit'), 'Not allowed: it is in review already.'))
+        expect(refusing).toHaveBeenCalledWith('refund')
+        cleanup()
         expect(reasonFor({}, { company: [company({ mine: false })] })).toBe('A marketplace skill has this name, so you cannot submit yours. Rename it to submit it.')
         expect(reasonFor({}, { company: [company({ mine: false, tier: 'core' })] })).toBe('A core skill has this name, so you cannot submit yours. Rename it to submit it.')
         expect(reasonFor({})).toBeNull()
@@ -1767,7 +2259,12 @@ describe('SkillPage copies and forks', () => {
         cleanup()
         personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: true, onPublish })
         fireEvent.click(screen.getByTestId('page-submit'))
+        expect(onPublish).not.toHaveBeenCalled()
+        expect(screen.getByRole('heading', { name: 'Submit refund' })).toBeInTheDocument()
+        expect(screen.queryByTestId('skill-submit-back')).toBeNull()
+        fireEvent.click(screen.getByTestId('skill-submit-confirm'))
         await waitFor(() => expect(onPublish).toHaveBeenCalledWith('refund', ''))
+        await waitFor(() => expect(screen.queryByTestId('skill-submit')).toBeNull())
     })
 
     it('offers Rename on a skill whose name a marketplace skill took, opening the editor on its Name', () => {
@@ -1780,6 +2277,43 @@ describe('SkillPage copies and forks', () => {
         cleanup()
         personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: true, onPublish: vi.fn(), onEdit })
         expect(screen.queryByRole('button', { name: 'Rename refund' })).toBeNull()
+    })
+
+    it('keeps Submit busy, never enabled, while the server checks the skill', async () => {
+        let answer: (check: PublishCheck) => void = () => {}
+        const onCheckPublish = vi.fn(() => new Promise<PublishCheck>((resolve) => (answer = resolve)))
+        const onPublish = vi.fn()
+        personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: true, onPublish, onCheckPublish })
+        const submit = screen.getByTestId('page-submit')
+        expect(submit).toBeDisabled()
+        expect(submit).toHaveAttribute('aria-busy', 'true')
+        expect(submit).toHaveAccessibleDescription('Checking whether it can be submitted…')
+        fireEvent.click(submit)
+        expect(onPublish).not.toHaveBeenCalled()
+        await act(async () => answer({ kind: 'publish', refusal: null, reason: null }))
+        expect(screen.getByTestId('page-submit')).not.toBeDisabled()
+        expect(screen.getByTestId('page-submit')).not.toHaveAttribute('aria-busy')
+    })
+
+    it('offers Rename on the page when the server’s check says to rename, with no marketplace skill of that name', async () => {
+        const cases: [PublishCheck, boolean][] = [
+            [{ kind: null, refusal: 'name_taken', reason: "someone else's skill called 'refund' is already in review" }, true],
+            [{ kind: null, refusal: 'not_publishable', reason: 'x', rule: 'reserved_word' }, true],
+            [{ kind: null, refusal: 'not_publishable', reason: 'x', rule: 'description_too_long' }, false],
+            [{ kind: 'publish', refusal: null, reason: null }, false],
+        ]
+        for (const [answer, offered] of cases) {
+            const onEdit = vi.fn()
+            personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: true, onPublish: vi.fn(), onEdit, onCheckPublish: vi.fn().mockResolvedValue(answer) })
+            await waitFor(() => expect(screen.getByTestId('page-submit')).not.toHaveAttribute('aria-busy'))
+            if (offered) {
+                fireEvent.click(screen.getByRole('button', { name: 'Rename refund' }))
+                expect(onEdit).toHaveBeenCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'refund' }), focus: 'name' })
+            } else {
+                expect(screen.queryByRole('button', { name: 'Rename refund' })).toBeNull()
+            }
+            cleanup()
+        }
     })
 
     it('offers Rename for a name the marketplace refuses, with no marketplace skill of that name', () => {
@@ -1863,7 +2397,7 @@ describe('SkillPage copies and forks', () => {
         expect(current).toHaveAttribute('aria-current', 'page')
         expect(current.className.split(' ')).toEqual(expect.arrayContaining(['bg-accent-soft!', 'text-accent!', 'font-semibold']))
         expect(screen.getByTestId('version-switch').className).not.toContain('overflow-hidden')
-        for (const id of ['version-personal']) {
+        for (const id of ['version-personal', 'version-submission']) {
             expect(screen.getByTestId(id).className).not.toContain('bg-accent-soft')
             expect(tipOf(screen.getByTestId(id)).className).toContain('top-full')
         }

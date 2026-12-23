@@ -138,6 +138,7 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         if (draft.dirty) setLeaving(true)
         else closeEditor()
     }, [draft.dirty, closeEditor])
+    const checkPublish = useCallback((name: string) => client.checkPublish(name), [client])
     const loadSkill = useCallback((skill: SkillSummary) => client.get(skill.name, skill.namespace), [client])
     const loadPage = useCallback((namespace: SkillNamespace, name: string) => client.get(name, namespace), [client])
     const loadFile = useCallback((namespace: SkillNamespace, name: string, path: string) => client.getFile(namespace, name, path), [client])
@@ -235,7 +236,8 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     company={company}
                     companyFailed={companyFailed}
                     onShowCompany={showCompany}
-                    onPublish={(name, notes) => guarded(() => client.publish(name, notes)).then(() => undefined)}
+                    onPublish={(name, notes) => guarded(() => client.publish(name, notes))}
+                    onCheckPublish={checkPublish}
                     onEditCompany={editCompany}
                     onSetAdded={(skill, added) => guarded(() => client.setAdded(skill.name, added))}
                     tab={tab}

@@ -9,8 +9,9 @@
  *
  * The caller's own skill gets a control panel: Edit, Delete, and Pull for a copy of their company
  * skill or Submit for one only in Personal. A skill they do not own offers Fork instead. A copy and
- * its marketplace version switch between their two pages, which share one header (`SkillHeader`)
- * and one grid (`PageGrid`), so switching keeps the layout.
+ * its marketplace version switch between their two pages and the Submission view (`ManagePage`).
+ * All three share one header (`SkillHeader`) and one grid (`PageGrid`), so switching keeps the
+ * layout.
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import { Icon, Markdown, type IconName } from '@ragbits/agui-react'
@@ -21,20 +22,23 @@ import {
     DEFAULT_UI_TEXT,
     isTextFile,
     isWebUrl,
+    OPEN_SUBMISSION_STATES,
     renameRefusal,
     type BundleFile,
     type CompanySkill,
+    type PublishCheck,
     type SkillClientRow,
     type SkillDetail,
     type SkillFile,
     type SkillSummary,
     type SkillsUiText,
 } from './api'
-import { COMING_SOON, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, shippedLocked, StatusBadge, Switch, SyncPill, WithTip } from './controls'
+import { capitalised, COMING_SOON, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, shippedLocked, StatusBadge, Switch, SyncPill, WithTip } from './controls'
 import { ConfirmDialog, ForkDialog } from './SkillDialogs'
 import { FileBlock } from './FileCard'
 import type { EditorTarget } from './SkillEditor'
-import { companyStatus, relativeTime } from './status'
+import { companyStatus, personalStatus, relativeTime } from './status'
+import { asksToRename, CHECKING, MERGED, nameRuleText, nameTaken, refusalText, SCRIPTS_REFUSED, usePublishCheck } from './submit'
 
 export type SkillNamespace = SkillSummary['namespace']
 
@@ -43,6 +47,8 @@ export interface SkillPageTarget {
     namespace: SkillNamespace
     name: string
     from: 'marketplace' | 'core' | 'personal' | 'submissions'
+    /** `manage`: the skill's Submission side (`ManagePage`) instead of its page. */
+    view?: 'manage'
 }
 
 export interface SkillPageProps {
@@ -74,55 +80,43 @@ export interface SkillPageProps {
     onExport?: (namespace: SkillNamespace, name: string) => void
     /** Replace the caller's copy with the marketplace version; resolves `true` when it is done. */
     onPull?: (name: string) => Promise<boolean>
-    /** Send the caller's personal skill for review; resolves `true` when the pull request is open. */
-    onSubmit?: (name: string) => Promise<boolean>
+    /** Open the Submit dialog for the caller's personal skill. */
+    onSubmit?: (name: string) => void
+    /** The server's dry run of a Submit, for the reason Submit is disabled. */
+    checkPublish?: (name: string) => Promise<PublishCheck>
     /** Fork a skill the caller does not own; rejects with the reason it was refused. */
     onFork?: (namespace: 'company' | 'shipped', name: string, newName: string) => Promise<void>
     /** Make the working copy of the caller's own company skill and open it in the editor. The page no longer offers it: Pull makes the copy. */
     onEditCompany?: (skill: CompanySkill) => void
-    /** Show the other side of a copy: its marketplace version or the personal copy. */
-    onSwitch?: (namespace: 'company' | 'personal') => void
+    /** Show another side of the caller's own skill: its marketplace version, the personal copy or its submission. */
+    onSwitch?: (side: VersionSide) => void
 }
 
 const PERSONAL_LOCKED = 'Switching personal skills off is coming soon.'
 const SECTION_TITLE = 'mb-2 text-base font-semibold'
 const CARD = 'rounded-lg border border-line'
 
-const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
-/** The states in which the pull request is still open: the skill cannot be deleted. */
-const IN_REVIEW: readonly string[] = ['open', 'changes_requested', 'checks_failed']
+const IN_REVIEW: readonly string[] = OPEN_SUBMISSION_STATES
+export const NO_COPY = 'Nothing to show: you have no personal copy. Pull makes one.'
+export const NOT_IN_MARKETPLACE = 'Nothing to show: it is not in the marketplace yet.'
 
-/** Why a personal skill named like someone else's company skill cannot be submitted. */
-function nameTaken(marketplace: CompanySkill): string {
-    const owner = marketplace.tier === 'core' ? 'A core skill' : 'A marketplace skill'
-    return `${owner} has this name, so you cannot submit yours. Rename it to submit it.`
-}
-
-/** The company repos' name rules (`submissions.refuse_unpublishable`), in the order the server checks them. */
-function nameRuleBroken(name: string): string | null {
-    if (name.includes('_')) return 'Not allowed: the marketplace takes no _ in a name. Rename it with - instead to submit it.'
-    if (name.includes('--')) return 'Not allowed: the marketplace takes no -- in a name. Rename it to submit it.'
-    if (/claude|anthropic/.test(name)) return 'Not allowed: the marketplace takes no name with “claude” or “anthropic” in it. Rename it to submit it.'
-    return null
-}
-
-/** Why a personal skill cannot be submitted, or `null` when it can. */
-function submitBlocked(summary: SkillSummary, marketplace: CompanySkill | null | undefined, publishing: boolean): string | null {
+/**
+ * Why a personal skill cannot be submitted, or `null` when it can: what the panel knows first, then
+ * the server's dry run. One in review is offered: the Submit updates its open pull request.
+ */
+export function submitBlocked(summary: SkillSummary, marketplace: CompanySkill | null | undefined, publishing: boolean, check: PublishCheck | null = null): string | null {
     if (!publishing) return COMING_SOON
     if (marketplace && !marketplace.mine) return nameTaken(marketplace)
-    if (summary.unavailable.some((item) => item.executes)) return 'Not allowed: skills that run scripts cannot be submitted yet.'
-    const rule = nameRuleBroken(summary.name)
-    if (rule) return rule
-    const state = summary.submission?.state
-    // Changes requested or failed checks are fixed by submitting again into the same pull request.
-    if (state === 'open') return 'Not allowed: it is in review already.'
-    if (state === 'merged') return 'Nothing to submit: it is merged and reaches the marketplace soon.'
-    return null
+    if (summary.unavailable.some((item) => item.executes)) return SCRIPTS_REFUSED
+    if (summary.submission?.state === 'merged') return MERGED
+    if (check) return refusalText(check, marketplace ?? null)
+    // Without the server's dry run, the name rules the panel can tell by itself.
+    return nameRuleText(summary.name)
 }
 
 /** The page's own button for an action, or the same button blocked with its reason. */
-function Action({
+export function Action({
     label,
     ariaLabel,
     reason,
@@ -131,6 +125,7 @@ function Action({
     variant = 'bordered',
     danger,
     side,
+    loading = false,
     testId,
 }: {
     label: string
@@ -138,6 +133,8 @@ function Action({
     reason?: string | null
     onClick: () => void
     busy: boolean
+    /** What the button does is not known yet: shown disabled, marked busy, saying what it waits for. */
+    loading?: boolean
     variant?: string
     danger?: boolean
     /** Where the reason opens; `below` in the page header, which the panel header sits over. */
@@ -145,34 +142,60 @@ function Action({
     testId: string
 }) {
     if (reason) return <Placeholder label={label} reason={reason} ariaLabel={ariaLabel} variant={variant} size="md" side={side} testId={testId} />
-    return (
-        <button type="button" onClick={onClick} disabled={busy} className={`agui-button ${NARROW}`} data-variant={variant} data-tone={danger ? 'danger' : undefined} aria-label={ariaLabel} data-testid={testId}>
+    const button = (describedBy?: string) => (
+        <button
+            type="button"
+            onClick={onClick}
+            disabled={busy || loading}
+            aria-busy={loading || undefined}
+            aria-describedby={describedBy}
+            className={`agui-button ${NARROW}`}
+            data-variant={variant}
+            data-tone={danger ? 'danger' : undefined}
+            aria-label={ariaLabel}
+            data-testid={testId}
+        >
             {label}
         </button>
     )
+    if (!loading) return button()
+    return (
+        <WithTip text={CHECKING} side={side} testId={`${testId}-tip`}>
+            {(describedBy) => button(describedBy)}
+        </WithTip>
+    )
 }
 
-/** Marketplace / Personal: the sides of the caller's own skill, the one shown marked current. */
-function VersionSwitch({ current, personalReason, onSwitch }: { current: 'company' | 'personal'; personalReason: string | null; onSwitch?: (namespace: 'company' | 'personal') => void }) {
+export type VersionSide = 'company' | 'personal' | 'submission'
+
+/**
+ * Marketplace / Personal / Submission: the sides of the caller's own skill, the one shown marked
+ * current. A side with a reason, or with nowhere to go, is disabled and says why.
+ */
+export function VersionSwitch({ current, reasons, onSwitch }: { current: VersionSide; reasons: Partial<Record<VersionSide, string | null>>; onSwitch?: (side: VersionSide) => void }) {
     // The light button's look is unlayered base CSS, so the current segment's accent needs `!` to show.
     // No overflow-hidden on the group: it would clip the reasons, which open below.
-    const segment = (corner: string) => `border-0 px-3 rounded-none! ${corner}`
-    const item = (namespace: 'company' | 'personal', label: string, reason: string | null, corner: string) =>
-        current === namespace ? (
-            <button type="button" aria-current="page" className={`agui-button ${segment(corner)} bg-accent-soft! text-accent! font-semibold`} data-variant="light" data-testid={`version-${namespace}`}>
+    const corner: Record<VersionSide, string> = { company: 'rounded-l-md!', personal: '', submission: 'rounded-r-md!' }
+    const item = (side: VersionSide, label: string) => {
+        const reason = reasons[side] ?? null
+        const segment = `border-0 px-3 rounded-none! ${corner[side]}`
+        return current === side ? (
+            <button type="button" aria-current="page" className={`agui-button ${segment} bg-accent-soft! text-accent! font-semibold`} data-variant="light" data-testid={`version-${side}`}>
                 {label}
             </button>
         ) : reason || !onSwitch ? (
-            <Placeholder label={label} reason={reason ?? COMING_SOON} width={segment(corner)} variant="light" size="md" side="below" testId={`version-${namespace}`} />
+            <Placeholder label={label} reason={reason ?? COMING_SOON} width={segment} variant="light" size="md" side="below" testId={`version-${side}`} />
         ) : (
-            <button type="button" onClick={() => onSwitch(namespace)} className={`agui-button ${segment(corner)} ${FOCUS_RING}`} data-variant="light" data-testid={`version-${namespace}`}>
+            <button type="button" onClick={() => onSwitch(side)} className={`agui-button ${segment} ${FOCUS_RING}`} data-variant="light" data-testid={`version-${side}`}>
                 {label}
             </button>
         )
+    }
     return (
         <div role="group" aria-label="Version" className={`inline-flex divide-x divide-line rounded-md border ${CONTROL_BORDER}`} data-testid="version-switch">
-            {item('company', 'Marketplace', null, 'rounded-l-md!')}
-            {item('personal', 'Personal', personalReason, 'rounded-r-md!')}
+            {item('company', 'Marketplace')}
+            {item('personal', 'Personal')}
+            {item('submission', 'Submission')}
         </div>
     )
 }
@@ -347,6 +370,7 @@ export function SkillPage({
     onExport,
     onPull,
     onSubmit,
+    checkPublish,
     onFork,
     onSwitch,
 }: SkillPageProps) {
@@ -395,10 +419,8 @@ export function SkillPage({
     const baseVersion = summary?.base_version ?? (typeof summary?.source?.company_version === 'number' ? summary.source.company_version : null)
     const forkedFrom = typeof summary?.source?.from === 'string' ? summary.source.from : null
     const tier = namespace === 'company' ? (company?.tier ?? null) : namespace
-    // The caller's own skill shows its review status on each of its sides, as the Submission side does.
+    const check = usePublishCheck(name, `${summary?.revision ?? ''}:${summary?.submission?.state ?? ''}`, namespace === 'personal' && !copyOf && publishing ? checkPublish : undefined)
     const ownSkill = ownCompany ? company : copyOf
-    const status = ownSkill ? companyStatus(ownSkill) : null
-    const statusSubmission = (namespace === 'personal' ? summary?.submission : copy?.submission) ?? ownSkill?.submission ?? null
     // A copy shows the votes and installs of its marketplace version, so both sides have the same sections.
     const popular = namespace === 'company' ? (company?.tier === 'contrib' ? company : null) : copyOf?.tier === 'contrib' ? copyOf : null
 
@@ -450,6 +472,11 @@ export function SkillPage({
         </a>
     )
     const inReview = IN_REVIEW.includes(summary?.submission?.state ?? '')
+    // A personal skill sent for its first review has a Submission side, and no Marketplace one yet.
+    const firstSubmission = namespace === 'personal' && !marketplace && summary?.submission != null && summary.submission.state !== 'merged'
+    // The caller's own skill shows its review status on each of its sides, worked out as `ManagePage` does.
+    const status = ownSkill ? companyStatus(ownSkill) : firstSubmission && summary ? personalStatus(summary, null) : null
+    const statusSubmission = (namespace === 'personal' ? summary?.submission : copy?.submission) ?? ownSkill?.submission ?? null
     const controls: ReactNode =
         namespace === 'personal' && summary ? (
             <>
@@ -467,7 +494,7 @@ export function SkillPage({
                       )
                     : onSubmit && (
                           <>
-                              {(taken || nameRuleBroken(name)) && onEdit && (
+                              {(taken || (check ? asksToRename(check) : nameRuleText(name) !== null)) && onEdit && (
                                   <Action
                                       label="Rename"
                                       ariaLabel={`Rename ${name}`}
@@ -477,7 +504,15 @@ export function SkillPage({
                                       testId="page-rename"
                                   />
                               )}
-                              <Action label="Submit" ariaLabel={`Submit ${name}`} reason={submitBlocked(summary, marketplace, publishing)} busy={busy} onClick={() => void onSubmit(name)} testId="page-submit" />
+                              <Action
+                                  label="Submit"
+                                  ariaLabel={`Submit ${name}`}
+                                  reason={submitBlocked(summary, marketplace, publishing, check ?? null)}
+                                  busy={busy}
+                                  loading={check === undefined}
+                                  onClick={() => onSubmit(name)}
+                                  testId="page-submit"
+                              />
                           </>
                       )}
                 {onDelete && (
@@ -510,10 +545,14 @@ export function SkillPage({
         ) : null
 
     const headerActions: ReactNode =
-        copyOf || ownCompany ? (
+        copyOf || ownCompany || firstSubmission ? (
             <VersionSwitch
                 current={namespace === 'personal' ? 'personal' : 'company'}
-                personalReason={ownCompany && !copy ? 'Nothing to show: you have no personal copy. Pull makes one.' : null}
+                reasons={{
+                    company: firstSubmission ? NOT_IN_MARKETPLACE : null,
+                    personal: ownCompany && !copy ? NO_COPY : null,
+                    submission: publishing ? null : COMING_SOON,
+                }}
                 onSwitch={onSwitch}
             />
         ) : namespace === 'personal' ? null : (

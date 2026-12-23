@@ -16,12 +16,13 @@ import binascii
 import logging
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from rb2.ext import Principal
 from rb2.ext.http import database, extension_state, get_principal
 from rb2.ext.identity import held_scopes
 
+from . import submissions as submissions_module
 from .bundle import (
     FORMAT_VERSION,
     MAX_BODY_BYTES,
@@ -34,7 +35,13 @@ from .bundle import (
 from .catalog import ResolvedSkill, SkillCatalog, from_record
 from .company import CompanySkills, NameTaken, NoSuchSkill, NotAuthor
 from .copies import Copies, Sync
-from .responses import CompanySkillResponse, CompanySkillsResponse, SubmissionResponse
+from .responses import (
+    CompanySkillResponse,
+    CompanySkillsResponse,
+    PublishCheckResponse,
+    PublishRefusal,
+    SubmissionResponse,
+)
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
 from .store import (
     EXTENSION_ID,
@@ -45,7 +52,15 @@ from .store import (
     SkillRecord,
     load_company_for,
 )
-from .submissions import PublishFailed, Submission, Submissions
+from .submissions import (
+    MergedNotMirrored,
+    NothingToSubmit,
+    NotPublishable,
+    PublishFailed,
+    RunsCode,
+    Submission,
+    Submissions,
+)
 
 logger = logging.getLogger("serve")
 
@@ -536,6 +551,53 @@ async def api_publish_skill(
     except SkillError as exc:
         raise refused(exc) from exc
     return SubmissionResponse.of(submission)
+
+
+def _refusal(exc: SkillError) -> PublishRefusal:
+    if isinstance(exc, NoSuchSkill):
+        return "not_found"
+    if isinstance(exc, RunsCode):
+        return "runs_code"
+    if isinstance(exc, NothingToSubmit):
+        return "nothing_to_submit"
+    if isinstance(exc, NameTaken):
+        return "name_taken"
+    if isinstance(exc, MergedNotMirrored):
+        return "merged"
+    if isinstance(exc, SkillAlreadyExists | InReview):
+        return "in_review"
+    return "not_publishable"
+
+
+@router.get("/api/skills/personal/publish/check", response_model=PublishCheckResponse)
+async def api_check_publish(
+    request: Request,
+    name: str = Query(min_length=1, max_length=64),
+    principal: Principal = Depends(get_principal),
+) -> PublishCheckResponse:
+    """What a publish of the caller's skill ``name`` would open, or why it would be refused; opens nothing.
+
+    The refusals are the publish route's own, so the panel can say why before the person tries.
+    With publishing off the answer says so instead of 404, as every skill reads the same then.
+    """
+    user_id = _identified(principal)
+    if not _extension(request).publishing_enabled:
+        return PublishCheckResponse(
+            kind=None, refusal="publishing_off", reason="publishing is off", max_description_chars=_max_description()
+        )
+    try:
+        kind = await _submissions(request).check(principal.tenant_key, user_id, name)
+    except SkillError as exc:
+        rule = exc.rule if isinstance(exc, NotPublishable) else None
+        return PublishCheckResponse(
+            kind=None, refusal=_refusal(exc), reason=str(exc), rule=rule, max_description_chars=_max_description()
+        )
+    return PublishCheckResponse(kind=kind, max_description_chars=_max_description())
+
+
+def _max_description() -> int:
+    """The company repos' limit as :func:`~.submissions.refuse_unpublishable` reads it, at call time."""
+    return submissions_module.MAX_PUBLISHED_DESCRIPTION_CHARS
 
 
 @router.post("/api/skills/company/edit", status_code=201)

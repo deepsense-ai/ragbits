@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .bundle import InvocationMode
 from .company import CompanySkill, Tier
-from .submissions import OPEN_STATES, Submission, SubmissionKind, SubmissionState
+from .submissions import OPEN_STATES, PublishRule, Submission, SubmissionKind, SubmissionState
 
 #: What the author of a company skill sees about it (:func:`author_status`).
 AuthorStatus = Literal[
@@ -64,11 +64,50 @@ class SubmissionResponse(BaseModel):
     number: int
     kind: SubmissionKind
     notes: str
+    #: When the submission was opened or last changed state; ``null`` for a row stored without one.
+    updated_at: datetime | None = None
 
     @classmethod
     def of(cls, submission: Submission) -> SubmissionResponse:
         pull = submission.pull
-        return cls(state=pull.state, url=pull.url, number=pull.number, kind=submission.kind, notes=submission.notes)
+        return cls(
+            state=pull.state,
+            url=pull.url,
+            number=pull.number,
+            kind=submission.kind,
+            notes=submission.notes,
+            updated_at=submission.updated_at,
+        )
+
+
+#: Why a Submit would be refused, for the panel to word it (:class:`PublishCheckResponse`).
+PublishRefusal = Literal[
+    "publishing_off",
+    "not_found",
+    "runs_code",
+    "nothing_to_submit",
+    "name_taken",
+    "in_review",
+    "merged",
+    "not_publishable",
+]
+
+
+class PublishCheckResponse(BaseModel):
+    """What a Submit of one skill would do, without doing it: the ``kind`` it would open, or why not.
+
+    ``reason`` is the server's own sentence for the refusal; ``refusal`` names its kind, and for
+    ``not_publishable`` ``rule`` names the company repos' rule the skill breaks.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    kind: SubmissionKind | None
+    refusal: PublishRefusal | None = None
+    reason: str | None = None
+    rule: PublishRule | None = None
+    #: The longest ``description`` the company repos take, so a client words ``description_too_long`` with it.
+    max_description_chars: int | None = None
 
 
 class CompanySkillAuthor(BaseModel):
@@ -193,6 +232,8 @@ __all__ = [
     "CompanySkillCounts",
     "CompanySkillResponse",
     "CompanySkillsResponse",
+    "PublishCheckResponse",
+    "PublishRefusal",
     "SubmissionResponse",
     "UnavailableResponse",
     "author_status",

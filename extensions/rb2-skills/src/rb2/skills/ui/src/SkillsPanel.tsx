@@ -4,8 +4,9 @@
  * with this agent, on for everyone), Personal (the user's own) and Submissions (what the user sent
  * for review). For their own skills it writes, edits, imports and sends them for review; it marks a
  * skill with parts that will not run here (decision 6). "Open" on a row shows the skill's page
- * (`SkillPage`): its files, the on/off switch, Edit and Delete for the user's own. A host without
- * `onLoadSkill` has no page: its rows keep the switch and the Details, Edit or Manage button.
+ * (`SkillPage`): its files, the on/off switch, Edit and Delete for the user's own. On a Submissions
+ * row it shows the skill's Submission side (`ManagePage`) instead. A host without `onLoadSkill` has
+ * no page: its rows keep the switch and the Details, Edit or Manage button.
  *
  * Every tab lists its skills in the same fixed slots, so the columns line up when the reader
  * switches tabs: the skill, two slots of text and one button, and the switch for a host without pages.
@@ -19,13 +20,32 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '@ragbits/agui-react'
-import type { ShellSurfaces } from '@ragbits/chat'
-import { bundleFromPicked, DEFAULT_UI_TEXT, fileToBase64, isWebUrl, suggestName, worksInLabel, worksInOf, type CompanySkill, type SkillDetail, type SkillFile, type SkillSummary, type SkillsListing, type SkillsUiText, type Submission } from './api'
+import { ShellSurfaces, useToast } from '@ragbits/chat'
+import {
+    bundleFromPicked,
+    DEFAULT_UI_TEXT,
+    fileToBase64,
+    isWebUrl,
+    OPEN_SUBMISSION_STATES,
+    suggestName,
+    worksInLabel,
+    worksInOf,
+    type CompanySkill,
+    type PublishCheck,
+    type SkillDetail,
+    type SkillFile,
+    type SkillSummary,
+    type SkillsListing,
+    type SkillsUiText,
+    type Submission,
+} from './api'
 import { WORKS_IN, type WorksIn } from './frontmatter'
 import { Chip, type EditorTarget } from './SkillEditor'
-import { CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, StatusBadge, Switch, SyncPill, WithTip } from './controls'
-import { SkillPage, type SkillNamespace, type SkillPageTarget } from './SkillPage'
+import { capitalised, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, StatusBadge, Switch, SyncPill, WithTip } from './controls'
+import { ManagePage } from './ManagePage'
+import { SkillPage, type SkillNamespace, type SkillPageTarget, type VersionSide } from './SkillPage'
 import { byName, companyStatus, latestSync, personalStatus, relativeTime } from './status'
+import { PickDialog, SubmitDialog, type SubmitTarget } from './submit'
 
 export type SkillsTab = 'marketplace' | 'core' | 'personal' | 'submissions'
 
@@ -50,8 +70,17 @@ export interface SkillsPanelProps {
     companyFailed?: boolean
     /** Asked on opening and on each tab: pass a stable function, or every render fetches again. */
     onShowCompany?: () => void
-    /** Open the pull request: for a personal skill, or a new version of the author's company skill. */
-    onPublish?: (name: string, notes: string) => Promise<void>
+    /**
+     * Open the pull request: for a personal skill, or a new version of the author's company skill.
+     * Resolving to the submission lets the toast name the pull request; an older host's `void` still works.
+     */
+    onPublish?: (name: string, notes: string) => Promise<Submission | void>
+    /**
+     * The server's dry run of a publish: why Submit would be refused, before the person tries. A host
+     * that passes it gets the Submit dialog and the Submission view; without it Submissions keeps the
+     * row Manage menu and the New menu that submits at once.
+     */
+    onCheckPublish?: (name: string) => Promise<PublishCheck>
     /** Make the author's working copy of a company skill and open it in the editor. */
     onEditCompany?: (skill: CompanySkill) => Promise<void>
     onSetAdded?: (skill: CompanySkill, added: boolean) => Promise<void>
@@ -99,10 +128,10 @@ function defaultSubtitle(tab: SkillsTab, ui: SkillsUiText): string {
     }
 }
 
-/** The line under the panel's title, per tab; Personal points to Submissions only where submitting works. */
+/** The line under the panel's title, per tab; Personal says how to share only where submitting works. */
 export function tabSubtitle(tab: SkillsTab, publishing: boolean, ui: SkillsUiText = DEFAULT_UI_TEXT): string {
     const line = ui.subtitles[tab] ?? defaultSubtitle(tab, ui)
-    if (tab === 'personal' && publishing) return `${line} To share one with ${ui.organization}, submit it from Submissions.`
+    if (tab === 'personal' && publishing) return `${line} To share one with ${ui.organization}, submit it.`
     return line
 }
 
@@ -477,7 +506,7 @@ function Empty({ children }: { children: ReactNode }) {
 
 const NO_MATCH = 'No skills match these filters.'
 
-/** The author's draft of a new version: what changed, and the button that sends it for review. */
+/** The author's draft of a new version, for a host without the publish check: notes and the button that sends it. */
 function DraftNotes({ skill, busy, onPublish, onCancel }: { skill: CompanySkill; busy: boolean; onPublish: (notes: string) => void; onCancel: () => void }) {
     const [notes, setNotes] = useState('')
     return (
@@ -502,7 +531,7 @@ function DraftNotes({ skill, busy, onPublish, onCancel }: { skill: CompanySkill;
     )
 }
 
-/** What Manage offers on the caller's own company skill, under the rules the old row menu and draft notes had. */
+/** What the row Manage menu offers on the caller's own company skill, for a host without the publish check. */
 function companyItems(skill: CompanySkill, publishing: boolean, reviewNoun: string, onEditCompany: () => void, onSubmitVersion: () => void): MenuItem[] {
     const items: MenuItem[] = []
     if (publishing && !skill.draft) items.push({ label: 'Edit', onSelect: onEditCompany, testId: `edit-company-${skill.name}` })
@@ -513,7 +542,7 @@ function companyItems(skill: CompanySkill, publishing: boolean, reviewNoun: stri
     return items
 }
 
-/** What Manage offers on a personal skill sent for its first review. */
+/** What the row Manage menu offers on a personal skill sent for its first review, for a host without the publish check. */
 function firstPublishItems(skill: SkillSummary, submission: Submission, reviewNoun: string, onEdit: SkillsPanelProps['onEdit']): MenuItem[] {
     const items: MenuItem[] = []
     if (onEdit) items.push({ label: 'Edit', onSelect: () => onEdit({ kind: 'edit', skill }), testId: `edit-${skill.name}` })
@@ -539,6 +568,7 @@ export function SkillsPanel({
     companyFailed = false,
     onShowCompany,
     onPublish,
+    onCheckPublish,
     onEditCompany,
     onSetAdded,
     tab: shownTab,
@@ -576,8 +606,13 @@ export function SkillsPanel({
     }, [shownKey])
     const [personalFilters, setPersonalFilters] = useState<Filters>(NO_FILTERS)
     const [marketFilters, setMarketFilters] = useState<Filters>(NO_FILTERS)
+    const [picking, setPicking] = useState(false)
     const [versionNotesFor, setVersionNotesFor] = useState<string | null>(null)
     const [deleteFor, setDeleteFor] = useState<string | null>(null)
+    const [submitting, setSubmitting] = useState<{ name: string; fromPick: boolean } | null>(null)
+    const [ownShell] = useState(() => new ShellSurfaces())
+    const surfaces = shell ?? ownShell
+    const { notify } = useToast()
     const [localError, setLocalError] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
     const zipRef = useRef<HTMLInputElement>(null)
@@ -673,7 +708,13 @@ export function SkillsPanel({
     // A host written before the skill page passes no `onLoadSkill`: its rows keep their own actions and switch.
     const openButton = onLoadSkill && ((namespace: SkillNamespace, name: string) => <OpenButton namespace={namespace} name={name} onOpen={() => openPage({ namespace, name, from: tab })} />)
     const setAdded = (target: CompanySkill, added: boolean) => void act(() => onSetAdded?.(target, added) ?? Promise.resolve())
-    const publish = (name: string, notes: string) => act(() => onPublish?.(name, notes) ?? Promise.resolve())
+    const manager = (namespace: 'company' | 'personal', name: string) => () => openPage({ namespace, name, from: 'submissions', view: 'manage' })
+    // A host without the publish check keeps the Submissions tab it had: rows with Manage, and New as a menu.
+    const legacySubmit = onCheckPublish === undefined
+    const publish = (name: string, notes: string) =>
+        act(async () => {
+            await onPublish?.(name, notes)
+        })
     // Personal skills not in the marketplace and not waiting for a reviewer or merged; changes requested
     // or failed checks are fixed by submitting again.
     const submittable = company
@@ -685,6 +726,30 @@ export function SkillsPanel({
             ? { label: `/${skill.menu_name}`, detail: 'Has parts that would run code', disabled: true, testId: `submit-${skill.name}` }
             : { label: `/${skill.menu_name}`, onSelect: () => void publish(skill.name, ''), testId: `submit-${skill.name}` }
     )
+    // What the Submit dialog says: a new version of the caller's own company skill, or a first
+    // submission; and the pull request it updates, when one of theirs is still open.
+    const submitTarget = (name: string): SubmitTarget => {
+        const own = ownCompany(name)
+        const pull = personal.find((entry) => entry.name === name)?.submission ?? own?.submission ?? null
+        return {
+            name,
+            kind: own ? 'version' : 'publish',
+            version: own?.version ?? null,
+            openPull: pull && OPEN_SUBMISSION_STATES.includes(pull.state) ? pull : null,
+        }
+    }
+    const submit = async (target: SubmitTarget, notes: string) => {
+        if (!onPublish) return
+        setLocalError(null)
+        const opened = await onPublish(target.name, notes)
+        setSubmitting(null)
+        if (!opened) {
+            notify(`${capitalised(ui.review_noun)} ${target.openPull ? 'updated' : 'opened'}.`)
+            return
+        }
+        const updated = target.openPull !== null && target.openPull.number === opened.number
+        notify(`${capitalised(ui.review_noun)} #${opened.number} ${updated ? 'updated' : 'opened'}.`)
+    }
 
     const alert = shown && (
         <p role="alert" className="rounded-md border border-alert bg-alert-soft px-2.5 py-1.5 text-xs text-alert">
@@ -728,7 +793,7 @@ export function SkillsPanel({
                 variant="solid"
                 testId="submissions-submit"
             />
-        ) : (
+        ) : legacySubmit ? (
             <Menu
                 label="New"
                 ariaLabel="New submission"
@@ -737,6 +802,20 @@ export function SkillsPanel({
                 testId="submissions-submit"
                 items={submitItems.length > 0 ? submitItems : [{ label: 'No personal skills to submit', disabled: true, testId: 'submit-none' }]}
             />
+        ) : (
+            <button
+                type="button"
+                onClick={() => setPicking(true)}
+                disabled={busy}
+                aria-haspopup="dialog"
+                aria-label="New submission"
+                className={`agui-button ${NARROW}`}
+                data-variant="solid"
+                data-size="sm"
+                data-testid="submissions-submit"
+            >
+                New
+            </button>
         )
 
     const header = (
@@ -999,16 +1078,23 @@ export function SkillsPanel({
                         {submissions.map((row) => {
                             const name = row.skill.name
                             const isCompany = row.kind === 'company'
-                            const items =
-                                row.kind === 'company'
-                                    ? companyItems(row.skill, publishing, ui.review_noun, () => void act(() => onEditCompany?.(row.skill) ?? Promise.resolve()), () => setVersionNotesFor(name))
-                                    : firstPublishItems(row.skill, row.submission, ui.review_noun, onEdit)
+                            const items = !legacySubmit
+                                ? []
+                                : row.kind === 'company'
+                                  ? companyItems(row.skill, publishing, ui.review_noun, () => void act(() => onEditCompany?.(row.skill) ?? Promise.resolve()), () => setVersionNotesFor(name))
+                                  : firstPublishItems(row.skill, row.submission, ui.review_noun, onEdit)
+                            const legacyButton =
+                                items.length === 0 ? (
+                                    <Placeholder label="Manage" reason="Nothing to do with this skill here yet." ariaLabel={`Manage ${name}`} width={ROW_BUTTON} variant="bordered" size="md" testId={`manage-${name}`} />
+                                ) : (
+                                    <Menu label="Manage" ariaLabel={`Manage ${name}`} items={items} width={ROW_BUTTON} variant="bordered" size="md" disabled={busy} testId={`manage-${name}`} />
+                                )
                             return (
                                 <Row
                                     key={`${row.kind}-${name}`}
                                     testId={`submission-${name}`}
                                     skill={
-                                        isCompany ? (
+                                        legacySubmit && row.kind === 'company' ? (
                                             <>
                                                 <SkillCell title={`/${name}`} description={row.skill.description} />
                                                 {versionNotesFor === name && (
@@ -1025,7 +1111,7 @@ export function SkillsPanel({
                                                 )}
                                             </>
                                         ) : (
-                                            <SkillCell title={`/${row.skill.menu_name}`} description={row.skill.description} />
+                                            <SkillCell title={`/${isCompany ? name : row.skill.menu_name}`} description={row.skill.description} />
                                         )
                                     }
                                     a={
@@ -1035,14 +1121,8 @@ export function SkillsPanel({
                                             <StatusBadge name={name} status={personalStatus(row.skill, null)} submission={row.submission} reviewNoun={ui.review_noun} />
                                         )
                                     }
-                                    b={<SyncSlot name={name} firstPublish={isCompany ? null : row.submission} />}
-                                    button={
-                                        items.length === 0 ? (
-                                            <Placeholder label="Manage" reason="Nothing to do with this skill here yet." ariaLabel={`Manage ${name}`} width={ROW_BUTTON} variant="bordered" size="md" testId={`manage-${name}`} />
-                                        ) : (
-                                            <Menu label="Manage" ariaLabel={`Manage ${name}`} items={items} width={ROW_BUTTON} variant="bordered" size="md" disabled={busy} testId={`manage-${name}`} />
-                                        )
-                                    }
+                                    b={isCompany ? syncOf(name) : <SyncSlot name={name} firstPublish={row.submission} />}
+                                    button={legacySubmit ? legacyButton : <OpenButton namespace={isCompany ? 'company' : 'personal'} name={name} onOpen={manager(isCompany ? 'company' : 'personal', name)} />}
                                 />
                             )
                         })}
@@ -1052,15 +1132,93 @@ export function SkillsPanel({
         )
     }
 
+    const submitDialogs = (
+        <>
+            {picking && company && (
+                <PickDialog
+                    shell={surfaces}
+                    skills={personal}
+                    company={company}
+                    check={onCheckPublish}
+                    onPick={(name) => {
+                        setPicking(false)
+                        setSubmitting({ name, fromPick: true })
+                    }}
+                    onRename={
+                        onEdit &&
+                        ((name) => {
+                            const skill = personal.find((entry) => entry.name === name)
+                            if (!skill) return
+                            setPicking(false)
+                            onEdit({ kind: 'edit', skill, focus: 'name' })
+                        })
+                    }
+                    onClose={() => setPicking(false)}
+                />
+            )}
+            {submitting && (
+                <SubmitDialog
+                    shell={surfaces}
+                    target={submitTarget(submitting.name)}
+                    ui={ui}
+                    busy={busy}
+                    onSubmit={(notes) => submit(submitTarget(submitting.name), notes)}
+                    onBack={
+                        submitting.fromPick
+                            ? () => {
+                                  setSubmitting(null)
+                                  setPicking(true)
+                              }
+                            : undefined
+                    }
+                    onClose={() => setSubmitting(null)}
+                />
+            )}
+        </>
+    )
+    const openSubmit = onPublish && ((name: string) => setSubmitting({ name, fromPick: false }))
+    const switchSide = (target: SkillPageTarget) => (side: VersionSide) =>
+        side === 'submission'
+            ? openPage({ namespace: target.namespace === 'shipped' ? 'company' : target.namespace, name: target.name, from: target.from, view: 'manage' })
+            : openPage({ namespace: side, name: target.name, from: target.from })
+    const backLink = (target: SkillPageTarget) =>
+        shownPage === undefined && (
+            <button type="button" onClick={() => openPage(null)} aria-label={`Back to ${tabLabel(target.from)}`} className={`text-sm font-medium text-accent hover:underline ${FOCUS_RING}`} data-testid="skill-page-back">
+                <span aria-hidden="true">←</span> {tabLabel(target.from)}
+            </button>
+        )
+
+    if (page?.view === 'manage') {
+        return (
+            <div className="space-y-4 text-sm">
+                {backLink(page)}
+                {alert}
+                <ManagePage
+                    key={`manage/${page.name}`}
+                    name={page.name}
+                    company={ownCompany(page.name)}
+                    copy={personal.find((entry) => entry.name === page.name) ?? null}
+                    ui={ui}
+                    busy={busy}
+                    publishing={publishing}
+                    shell={shell}
+                    checkPublish={onCheckPublish}
+                    onEdit={onEdit}
+                    onEditCompany={onEditCompany && ((target) => void act(() => onEditCompany(target)))}
+                    onPull={onPull && ((name) => act(() => onPull(name)))}
+                    onSubmit={openSubmit}
+                    onSwitch={switchSide(page)}
+                />
+                {submitDialogs}
+            </div>
+        )
+    }
+
     if (page && onLoadSkill) {
         const back = () => openPage(null)
         return (
             <div ref={rootRef} className="space-y-4 text-sm">
-                {shownPage === undefined && (
-                    <button type="button" onClick={back} aria-label={`Back to ${tabLabel(page.from)}`} className={`text-sm font-medium text-accent hover:underline ${FOCUS_RING}`} data-testid="skill-page-back">
-                        <span aria-hidden="true">←</span> {tabLabel(page.from)}
-                    </button>
-                )}
+                {backLink(page)}
                 {alert}
                 <SkillPage
                     key={pageKey(page)}
@@ -1074,7 +1232,8 @@ export function SkillsPanel({
                     publishing={publishing}
                     newBlocked={atLimit ? limitReason : null}
                     onPull={onPull && ((name) => act(() => onPull(name)))}
-                    onSubmit={onPublish && ((name) => publish(name, ''))}
+                    onSubmit={openSubmit}
+                    checkPublish={onCheckPublish}
                     onFork={
                         onFork &&
                         (async (namespace, name, newName) => {
@@ -1083,7 +1242,7 @@ export function SkillsPanel({
                         })
                     }
                     onEditCompany={onEditCompany && ((target) => void act(() => onEditCompany(target)))}
-                    onSwitch={(namespace) => openPage({ namespace, name: page.name, from: page.from })}
+                    onSwitch={switchSide(page)}
                     ui={ui}
                     busy={busy}
                     load={onLoadSkill}
@@ -1100,6 +1259,7 @@ export function SkillsPanel({
                     }
                     onExport={onExportSkill && ((namespace, name) => void act(() => onExportSkill(namespace, name)))}
                 />
+                {submitDialogs}
             </div>
         )
     }
@@ -1111,6 +1271,7 @@ export function SkillsPanel({
             <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="space-y-3">
                 {body}
             </div>
+            {submitDialogs}
         </div>
     )
 }
