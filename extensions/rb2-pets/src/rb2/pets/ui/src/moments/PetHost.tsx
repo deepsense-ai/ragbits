@@ -41,14 +41,18 @@ const findEmptySkillsGlyph = () =>
   Array.from(document.querySelectorAll(`${SKILLS_PANEL} .border-dashed`))
     .find((box) => box.textContent?.includes("No skills of your own yet"))
     ?.querySelector(":scope > span:not(.ragbits-pet-scene-nap-slot)") ?? null;
-const readPersonalSkills = () =>
-  Array.from(
-    document.querySelectorAll(
-      `${SKILLS_PANEL} li[data-testid^="skill-personal-"]`,
-    ),
-  )
-    .map((row) => row.getAttribute("data-testid"))
-    .join("|");
+const PERSONAL_TAB = `${SKILLS_PANEL} [role="tab"][data-testid="tab-personal"][aria-selected="true"]`;
+/** The personal rows, or null while another tab is open: each visit to the tab starts a new baseline. */
+const readPersonalSkills = (): string | null =>
+  document.querySelector(PERSONAL_TAB)
+    ? Array.from(
+        document.querySelectorAll(
+          `${SKILLS_PANEL} li[data-testid^="skill-personal-"]`,
+        ),
+      )
+        .map((row) => row.getAttribute("data-testid"))
+        .join("|")
+    : null;
 
 /** Errors already looked at, and the conversations the rabbit already fell in. */
 
@@ -114,7 +118,7 @@ function SkillsLab() {
   const known = useRef<string | null>(null);
   const [poof, setPoof] = useState(0);
   useEffect(() => {
-    if (!panel) {
+    if (!panel || skills === null) {
       known.current = null;
       return;
     }
