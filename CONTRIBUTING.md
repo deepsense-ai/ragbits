@@ -140,8 +140,8 @@ project lists its own entry in `[tool.uv.sources]`: one without an entry that no
 commit depends on comes from PyPI, without a warning.
 
 `rb2-db` is written in Rust and would be compiled on every machine, so when the commit does not change
-it, the override keeps the released wheel. A package installed this way has no `ui/dist/runtime`, so the stock chat cannot load
-the extension's UI from it.
+it, the override keeps the released wheel. A package installed this way has no `ui/dist/runtime`, so
+the stock chat cannot load the extension's UI from it.
 
 ## Building and releasing packages
 
