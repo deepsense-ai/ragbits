@@ -3,7 +3,7 @@ import uuid
 import pytest
 
 from ragbits.core.embeddings.dense import NoopEmbedder
-from ragbits.core.vector_stores.base import VectorStoreEntry, VectorStoreOptions, VectorStoreResult
+from ragbits.core.vector_stores.base import EmbeddingType, VectorStoreEntry, VectorStoreOptions, VectorStoreResult
 from ragbits.core.vector_stores.hybrid import HybridSearchVectorStore
 from ragbits.core.vector_stores.hybrid_strategies import ReciprocalRankFusion
 from ragbits.core.vector_stores.in_memory import InMemoryVectorStore
@@ -94,6 +94,25 @@ async def test_hybrid_remove(entries: list[VectorStoreEntry]):
 
     assert vs1_entries == vs2_entries
     assert vs1_entries == entries[:2] + entries[3:]
+
+
+async def test_hybrid_remove_text_and_image_stores():
+    vs_text = InMemoryVectorStore(embedder=NoopEmbedder())
+    vs_image = InMemoryVectorStore(
+        embedder=NoopEmbedder(image_return_values=[[[0.1, 0.1]]]),
+        embedding_type=EmbeddingType.IMAGE,
+    )
+    vs_hybrid = HybridSearchVectorStore(vs_text, vs_image)
+    text_entry = VectorStoreEntry(id=uuid.uuid4(), text="foo")
+    image_entry = VectorStoreEntry(id=uuid.uuid4(), text="bar", image_bytes=b"image")
+
+    await vs_hybrid.store([text_entry, image_entry])
+    assert await vs_image.list() == [image_entry]
+
+    await vs_hybrid.remove([text_entry.id, image_entry.id])
+
+    assert await vs_text.list() == []
+    assert await vs_image.list() == []
 
 
 async def test_hybrid_retrieve(entries: list[VectorStoreEntry]):
