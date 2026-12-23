@@ -74,7 +74,8 @@ def check_package(path: Path, name: str, version: str, scan: Path) -> None:
         raise ValueError(f"{path}: expected public access only")
     if pkg["repository"]["url"] != "git+ssh://git@github.com/deepsense-ai/ragbits.git":
         raise ValueError(f"{path}: unexpected repository")
-    if set(pkg.get("scripts", {})) - {"build"}:
+    # `prepare` builds a package installed from git. npm does not run it for one from the registry.
+    if set(pkg.get("scripts", {})) - {"build", "prepare"}:
         raise ValueError(f"{path}: unexpected package scripts")
     for section in ("dependencies", "peerDependencies", "optionalDependencies"):
         for dep, spec in pkg.get(section, {}).items():

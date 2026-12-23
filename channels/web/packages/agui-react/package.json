@@ -33,7 +33,8 @@
     "**/*.css"
   ],
   "scripts": {
-    "build": "node ../../scripts/build-lib.mjs"
+    "build": "node ../../scripts/build-lib.mjs",
+    "prepare": "node ../../scripts/prepare-from-git.mjs"
   },
   "dependencies": {
     "@ragbits/agui": "^2.0.0-rc.2",

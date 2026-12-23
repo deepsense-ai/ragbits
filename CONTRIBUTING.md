@@ -86,6 +86,63 @@ Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
 
 By contributing you agree that your contribution is licensed under the [MIT licence](LICENSE).
 
+## Use an unreleased commit
+
+An application can take the `@ragbits/*` npm packages and the Python packages from a commit of this
+repository, to try a change before its release. The launcher is not covered: it is a binary and
+needs a build. `git` must be installed wherever the application is.
+
+### npm packages
+
+```json
+{
+  "dependencies": {
+    "@ragbits/chat": "git+https://github.com/deepsense-ai/ragbits.git#<sha>::path:channels/web/packages/chat",
+    "@ragbits/skills": "git+https://github.com/deepsense-ai/ragbits.git#<sha>::path:extensions/rb2-skills/src/rb2/skills/ui"
+  }
+}
+```
+
+The built files are not in git. Each package's `prepare` script builds them during the install, so:
+
+- Use npm 11.13 or newer, also in CI and in images. Node 22 comes with npm 10, which fails with `ENOENT`.
+- Add `allow-git=root` to the application's `.npmrc`. npm 12 refuses git dependencies without it.
+- Give the full 40-character commit SHA. With a branch name or a short SHA npm looks in the wrong folder.
+- Do not install with `--ignore-scripts`. It succeeds, but leaves the packages without `dist`.
+- Take every `@ragbits/*` package you use from the same commit, including `@ragbits/agui` and
+  `@ragbits/agui-react` when the change touches them. Any other comes from the npm registry.
+- The commit must contain `channels/web/scripts/prepare-from-git.mjs`. For an extension's package, the
+  version in its `package.json` must also be on npm already, because npm takes the peers from there
+  while it prepares the package.
+
+npm then warns that the packages' `prepare` scripts are not covered by `allowScripts`. They have
+already run by that point, so there is nothing to approve.
+
+A new public package needs the same `prepare` script as its neighbours. CI checks that, and installs
+the chat and one extension from every commit. `npm --prefix channels/web run smoke:git` does the same
+for your last local commit.
+
+### Python packages
+
+```toml
+[project]
+dependencies = ["rb2-skills"]
+
+[tool.uv]
+override-dependencies = ["rb2-db==2.0.0rc2"]
+
+[tool.uv.sources]
+rb2-skills = { git = "https://github.com/deepsense-ai/ragbits", rev = "<sha>", subdirectory = "extensions/rb2-skills" }
+```
+
+uv takes the other `rb2` packages it depends on from the same commit. Give every `rb2` package your
+project lists its own entry in `[tool.uv.sources]`: one without an entry that no package from the
+commit depends on comes from PyPI, without a warning.
+
+`rb2-db` is written in Rust and would be compiled on every machine, so when the commit does not change
+it, the override keeps the released wheel. A package installed this way has no `ui/dist/runtime`, so
+the stock chat cannot load the extension's UI from it.
+
 ## Building and releasing packages
 
 **Packages** runs on pushes to `main`, `public/v2`, `v2`, `v2/**`, and `release/v2`. Run it manually to

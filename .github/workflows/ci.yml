@@ -145,6 +145,32 @@ jobs:
       - name: Consumer smoke check
         run: npm run smoke
 
+  # CONTRIBUTING.md, "Use an unreleased commit". It leans on npm behaviour that has changed between
+  # versions, so the newest npm is tested too, on purpose without a pin.
+  git-install:
+    name: npm install from this commit (npm ${{ matrix.npm }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        npm: ['11', latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Node 22 brings npm 10, which cannot install a folder of a git repository.
+      - name: Set up npm
+        run: npm install --global npm@${{ matrix.npm }}
+
+      - name: Install the packages into an empty project and import them
+        run: >-
+          node channels/web/scripts/git-install-smoke.mjs
+          "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+
   # The launcher's operator console: its own npm workspace, compiled into the binary from the
   # committed launcher/console/dist.
   console:
