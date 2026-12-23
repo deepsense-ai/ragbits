@@ -54,7 +54,7 @@ def test_complete_package_set(release, tmp_path):
     directory.mkdir()
     with pytest.raises(ValueError, match="Missing"):
         release.check(directory, tmp_path / "scan", "2.0.0-rc.1")
-    path = pack(directory)
+    path = pack(directory, scripts={"build": "node build.mjs", "prepare": "node prepare.mjs"})
     matrix = release.check(directory, tmp_path / "scan", "2.0.0-rc.1")
     assert [item["file"] for item in matrix] == [path.name]
     assert (tmp_path / "scan/agui/package/dist/index.js.txt").is_file()
