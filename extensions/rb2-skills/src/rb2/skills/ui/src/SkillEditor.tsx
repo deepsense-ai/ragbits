@@ -515,7 +515,7 @@ export function SkillEditor({ target, load, error, onStateChange, onCopy, loadFi
                                 data-testid="skill-hint-input"
                             />
                         </div>
-                        {allowedTags.length > 0 && (
+                        {tagChoices.length > 0 && (
                             <div className="flex flex-col gap-1.5" role="group" aria-labelledby={ids.tags}>
                                 <span id={ids.tags} className={LABEL}>
                                     Tags <span className={OPTIONAL}>(up to {MAX_TAGS})</span>
@@ -645,7 +645,7 @@ function AddFile({ taken, onAdd }: { taken: readonly string[]; onAdd: (path: str
     }
     const add = () => {
         if (problem !== null) return
-        onAdd(path)
+        onAdd(path.trim())
         close()
     }
     if (!adding) {

@@ -510,7 +510,13 @@ const NO_MATCH = 'No skills match these filters.'
 function DraftNotes({ skill, busy, onPublish, onCancel }: { skill: CompanySkill; busy: boolean; onPublish: (notes: string) => void; onCancel: () => void }) {
     const [notes, setNotes] = useState('')
     return (
-        <div className="mt-2 flex items-center gap-2">
+        <form
+            className="mt-2 flex items-center gap-2"
+            onSubmit={(event) => {
+                event.preventDefault()
+                if (!busy) onPublish(notes.trim())
+            }}
+        >
             <input
                 type="text"
                 autoFocus
@@ -521,13 +527,13 @@ function DraftNotes({ skill, busy, onPublish, onCancel }: { skill: CompanySkill;
                 data-testid={`notes-${skill.name}`}
                 className={`min-w-0 flex-1 rounded-md border ${CONTROL_BORDER} bg-surface px-2 py-1 text-xs ${FOCUS_RING}`}
             />
-            <button type="button" onClick={() => onPublish(notes.trim())} disabled={busy} className="agui-button" data-variant="solid" data-size="sm" data-testid={`publish-version-${skill.name}`}>
+            <button type="submit" disabled={busy} className="agui-button" data-variant="solid" data-size="sm" data-testid={`publish-version-${skill.name}`}>
                 Publish new version
             </button>
             <button type="button" onClick={onCancel} className="agui-button" data-variant="light" data-size="sm">
                 Cancel
             </button>
-        </div>
+        </form>
     )
 }
 
@@ -620,6 +626,10 @@ export function SkillsPanel({
     const tabsId = useId()
 
     const selectTab = (next: SkillsTab) => {
+        setLocalError(null)
+        setNotice(null)
+        setDeleteFor(null)
+        setVersionNotesFor(null)
         setOwnTab(next)
         onTabChange?.(next)
     }

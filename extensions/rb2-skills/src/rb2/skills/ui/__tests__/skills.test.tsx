@@ -5,6 +5,8 @@ import { ShellSurfaces, ToastProvider, type ChatPluginUiContext } from '@ragbits
 import { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, newFileProblem, parseSkillsConfig, parseUiText, renameRefusal, skillTemplate, SkillsClient, suggestName, type CompanySkill, type PublishCheck, type SkillDetail, type SkillSummary, type SkillsUiText, type Submission } from '../src/api'
 import plugin from '../src/index'
 import { SkillEditor, type SkillEditorState } from '../src/SkillEditor'
+import { ConfirmDialog, ForkDialog } from '../src/SkillDialogs'
+import { FileBlock } from '../src/FileCard'
 import { invocationText, SkillPicker } from '../src/SkillPicker'
 import { SkillsPanel, tabSubtitle } from '../src/SkillsPanel'
 import { companyStatus, latestSync, personalStatus, relativeTime, syncTip } from '../src/status'
@@ -53,6 +55,23 @@ describe('parseSkillsConfig', () => {
             ui: { app_name: 'Northwind', core_owner: 'dOS team', shipped_owner: 42, organization: '  ', review_noun: 'pull request', subtitles: { core: 'Ours.', personal: 7, other: 'x' } },
         })?.ui
         expect(ui).toEqual({ ...DEFAULT_UI_TEXT, app_name: 'Northwind', core_owner: 'dOS team', review_noun: 'pull request', subtitles: { core: 'Ours.' } })
+    })
+
+    it('returns the text fields trimmed, as it checks them', () => {
+        const ui = parseUiText({
+            app_name: '  Northwind ',
+            core_owner: ' dOS team ',
+            subtitles: { core: ' Ours. ' },
+            on_off_note: ' Turn on to use it. ',
+            tags: [' Dev ', 'Data '],
+            clients: [{ label: ' Claude Code ', action: 'command', command: ' /plugin install {name} ', text: 'x' }],
+        })
+        expect(ui.app_name).toBe('Northwind')
+        expect(ui.core_owner).toBe('dOS team')
+        expect(ui.subtitles.core).toBe('Ours.')
+        expect(ui.on_off_note).toBe('Turn on to use it.')
+        expect(ui.tags).toEqual(['Dev', 'Data'])
+        expect(ui.clients[0]).toMatchObject({ label: 'Claude Code', command: '/plugin install {name}' })
     })
 
     it('reads the tag list, leaving out anything but a plain non-empty string', () => {
@@ -986,6 +1005,17 @@ describe('SkillsPanel submissions for a host without the publish check', () => {
         await waitFor(() => expect(screen.queryByTestId('notes-refund')).toBeNull())
         expect(onPublish).toHaveBeenLastCalledWith('refund', 'Clearer steps')
     })
+    it('sends the new version with Enter in the notes field', async () => {
+        const onPublish = vi.fn().mockResolvedValue(undefined)
+        panel({ company: [company({ mine: true, draft: true })], publishing: true, onPublish, tab: 'submissions' })
+        fireEvent.click(screen.getByTestId('manage-refund'))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Submit new version' }))
+        const notes = screen.getByTestId('notes-refund')
+        fireEvent.change(notes, { target: { value: ' Clearer steps ' } })
+        expect(screen.getByRole('button', { name: 'Cancel' })).toHaveAttribute('type', 'button')
+        fireEvent.submit(notes.closest('form') as HTMLFormElement)
+        await waitFor(() => expect(onPublish).toHaveBeenCalledWith('refund', 'Clearer steps'))
+    })
     it('Manage on a company skill in review only opens its review', () => {
         panel({ company: [company({ mine: true, draft: true, status: 'in_review', submission: submission({ kind: 'version' }) })], publishing: true, onPublish: vi.fn(), onEditCompany: vi.fn() })
         openTab('Submissions')
@@ -1483,6 +1513,27 @@ describe('SkillsPanel import', () => {
         expect(input.value).toBe('')
         fireEvent.change(input, { target: { files } })
         await waitFor(() => expect(onImportFiles).toHaveBeenCalledTimes(2))
+    })
+
+    it('clears an import error and a delete confirmation when the tab changes', async () => {
+        const onImportZip = vi.fn().mockRejectedValue(new Error('zip is broken'))
+        const onDelete = vi.fn().mockResolvedValue(undefined)
+        panel({ listing: { format: 'f', limits, skills: [skill({})] }, company: [], onImportZip, onDelete, onEdit: undefined })
+        openTab('Personal')
+        const zip = new File(['x'], 'bad.zip')
+        Object.defineProperty(zip, 'arrayBuffer', { value: async () => new ArrayBuffer(1) })
+        fireEvent.change(screen.getByTestId('zip-input'), { target: { files: [zip] } })
+        expect(await screen.findByRole('alert')).toHaveTextContent('zip is broken')
+        openTab('Marketplace')
+        expect(screen.queryByRole('alert')).toBeNull()
+
+        openTab('Personal')
+        fireEvent.click(screen.getByTestId('manage-refund'))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+        expect(screen.getByRole('button', { name: 'Confirm delete refund' })).toBeInTheDocument()
+        openTab('Marketplace')
+        openTab('Personal')
+        expect(screen.queryByRole('button', { name: 'Confirm delete refund' })).toBeNull()
     })
 
     it('Import offers a zip or a folder and opens the matching picker', () => {
@@ -2142,6 +2193,15 @@ describe('SkillPage', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
         await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
         await waitFor(() => expect(onPageChange).toHaveBeenCalledWith(null))
+    })
+})
+
+describe('FileBlock', () => {
+    it('loads the text on mount when it starts open and has none', async () => {
+        const load = vi.fn().mockResolvedValue({ path: 'a.md', content_type: 'text/markdown', size: 5, text: 'Hello' })
+        render(<FileBlock path="a.md" defaultOpen load={load} />)
+        expect(await screen.findByTestId('file-text-a.md')).toHaveTextContent('Hello')
+        expect(load).toHaveBeenCalledTimes(1)
     })
 })
 
@@ -3046,7 +3106,7 @@ describe('SkillEditor', () => {
             expect(path).toHaveAttribute('aria-invalid', 'true')
             expect(add).toBeDisabled()
         }
-        fireEvent.change(path, { target: { value: 'references/new.md' } })
+        fireEvent.change(path, { target: { value: ' references/new.md ' } })
         expect(add).not.toBeDisabled()
         fireEvent.click(add)
         expect(cardPaths().at(-1)).toMatch(/^references\/new\.md/)
@@ -3071,6 +3131,13 @@ describe('SkillEditor', () => {
         expect(newFileProblem('A.md', ['a.md'])).toMatch(/already/)
         expect(newFileProblem('Makefile', [])).toMatch(/Only text files/)
         expect(newFileProblem('notes/a.yaml', [])).toBeNull()
+    })
+
+    it('ignores spaces around a new file’s path, as the path is added trimmed', () => {
+        expect(newFileProblem(' notes/a.md ', [])).toBeNull()
+        expect(newFileProblem('notes/a.md ', ['Notes/A.md'])).toMatch(/already/)
+        expect(newFileProblem(' SKILL.md', [])).toMatch(/skill itself/)
+        expect(newFileProblem('   ', [])).toMatch(/Type a path/)
     })
 
     it('shows no Add file and no Delete for a shipped skill opened read-only, and offers Copy in markdown mode', async () => {
@@ -3210,6 +3277,15 @@ describe('SkillEditor', () => {
         editExisting('---\ndescription: x\n---\nBody\n', [], parseUiText({ app_name: 'Acme' }))
         await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('x'))
         expect(screen.queryByTestId('skill-tags')).toBeNull()
+    })
+
+    it('shows the tags a skill already has, and lets them be removed, when the app configures none', async () => {
+        const states: SkillEditorState[] = []
+        editExisting('---\ndescription: x\nmetadata:\n  tags: Legacy\n---\nBody\n', states, parseUiText({ app_name: 'Acme' }))
+        const chip = await screen.findByTestId('skill-tag-Legacy')
+        expect(chip).toHaveAttribute('aria-pressed', 'true')
+        fireEvent.click(chip)
+        expect(states.at(-1)?.text).not.toContain('Legacy')
     })
 
     it('reports unsaved changes and discards them back to the loaded text', async () => {
@@ -3788,5 +3864,19 @@ describe('skills plugin', () => {
         expect(screen.getByLabelText('Name')).toHaveAccessibleDescription('Checking…')
         await act(async () => answer(json({ skills: [company({ name: 'refund', mine: true })], synced_at: null })))
         await waitFor(() => expect(screen.getByLabelText('Name')).toHaveAccessibleDescription('A copy keeps the name of its marketplace skill.'))
+    })
+})
+
+describe('SkillDialogs while busy', () => {
+    it('disables Cancel in the confirm dialog', () => {
+        render(<ConfirmDialog shell={new ShellSurfaces()} id="t.confirm" open title="Delete?" text="Sure?" action="Delete" busy onConfirm={vi.fn()} onClose={vi.fn()} testId="t-confirm" />)
+        expect(screen.getByTestId('t-confirm-cancel')).toBeDisabled()
+        expect(screen.getByTestId('t-confirm-confirm')).toBeDisabled()
+    })
+
+    it('disables Cancel and the name in the fork dialog', () => {
+        render(<ForkDialog shell={new ShellSurfaces()} open name="refund" busy onFork={vi.fn()} onClose={vi.fn()} />)
+        expect(screen.getByTestId('skill-fork-cancel')).toBeDisabled()
+        expect(screen.getByLabelText('Name of your fork')).toBeDisabled()
     })
 })
