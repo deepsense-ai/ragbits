@@ -223,6 +223,49 @@ def test_the_picker_placement_is_announced_and_validated(monkeypatch):
         skills(picker="beside")  # type: ignore[arg-type]
 
 
+def test_the_public_config_carries_the_panel_words_neutral_by_default(monkeypatch):
+    from rb2.skills import SkillsUi, skills
+
+    monkeypatch.delenv("RAGBITS_SKILLS_PICKER", raising=False)
+    assert skills().server.config()["ui"] == {
+        "app_name": "this app",
+        "core_owner": "Core team",
+        "shipped_owner": "App team",
+        "organization": "your organization",
+        "review_noun": "review",
+        "subtitles": {},
+    }
+    ui = SkillsUi(
+        app_name="Northwind",
+        core_owner="dOS team",
+        shipped_owner="Northwind team",
+        organization="the company",
+        review_noun="pull request",
+        core_subtitle="Ours.",
+        on_off_note="Claude has its own settings.",
+    )
+    assert skills(ui=ui).server.config()["ui"] == {
+        "app_name": "Northwind",
+        "core_owner": "dOS team",
+        "shipped_owner": "Northwind team",
+        "organization": "the company",
+        "review_noun": "pull request",
+        "subtitles": {"core": "Ours."},
+        "on_off_note": "Claude has its own settings.",
+    }
+
+
+@pytest.mark.parametrize("field", ["app_name", "core_owner", "review_noun", "core_subtitle", "on_off_note"])
+def test_the_panel_words_accept_strings_only(field):
+    from rb2.skills import SkillsUi
+
+    with pytest.raises(TypeError, match=field):
+        SkillsUi(**{field: 3})
+    with pytest.raises(TypeError, match="app_name"):
+        SkillsUi(app_name=None)  # type: ignore[arg-type]
+    SkillsUi(core_subtitle=None, on_off_note=None)
+
+
 COMPANY_FILES = {"SKILL.md": b"---\ndescription: Reviews a pull request.\n---\n\nRead the diff.\n"}
 
 

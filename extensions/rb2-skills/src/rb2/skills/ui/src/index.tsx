@@ -15,7 +15,7 @@ import { ShellSurface, WorkspaceItem, WorkspacePortal, type ChatPlugin, type Cha
 import { parseSkillsConfig, SkillsClient, type CompanySkill, type SkillSummary, type SkillsListing } from './api'
 import { SkillEditor, type EditorTarget, type SkillEditorState } from './SkillEditor'
 import { SkillPicker, slashCommandsOf } from './SkillPicker'
-import { SkillsPanel } from './SkillsPanel'
+import { SkillsPanel, tabSubtitle, type SkillsTab } from './SkillsPanel'
 
 function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const config = useMemo(() => parseSkillsConfig(ctx.featureConfig), [ctx.featureConfig])
@@ -23,9 +23,11 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const [listing, setListing] = useState<SkillsListing | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [company, setCompany] = useState<CompanySkill[] | null>(null)
+    const [companyFailed, setCompanyFailed] = useState(false)
     const companyShown = useRef(false)
     const [busy, setBusy] = useState(false)
     const [open, setOpen] = useState(false)
+    const [tab, setTab] = useState<SkillsTab>('marketplace')
     const [editing, setEditing] = useState<EditorTarget | null>(null)
     const [draft, setDraft] = useState<SkillEditorState>({ name: '', text: '', saveable: false })
     const [saveError, setSaveError] = useState<string | null>(null)
@@ -41,10 +43,14 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         }
     }, [client])
 
-    // The company tab asks for its list when first shown; later reloads keep it fresh.
+    // The panel asks for the company list when it opens and on each tab; later reloads keep it fresh.
     const showCompany = useCallback(() => {
         companyShown.current = true
-        client.listCompany().then(setCompany, (caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
+        setCompanyFailed(false)
+        client.listCompany().then(setCompany, (caught: unknown) => {
+            setCompanyFailed(true)
+            setError(caught instanceof Error ? caught.message : String(caught))
+        })
     }, [client])
 
     useEffect(() => {
@@ -111,6 +117,30 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         setEditing(target)
     }, [])
     const loadSkill = useCallback((skill: SkillSummary) => client.get(skill.name, skill.namespace), [client])
+    // The editor's Export and Delete say why they failed in its own alert; a deleted skill closes it.
+    const exportFromEditor = useCallback(
+        async (skill: SkillSummary) => {
+            setSaveError(null)
+            try {
+                await exportSkill(skill)
+            } catch (caught) {
+                setSaveError(caught instanceof Error ? caught.message : String(caught))
+            }
+        },
+        [exportSkill]
+    )
+    const deleteFromEditor = useCallback(
+        async (skill: SkillSummary) => {
+            setSaveError(null)
+            try {
+                await guarded(() => client.remove(skill.name))
+                setEditing(null)
+            } catch (caught) {
+                setSaveError(caught instanceof Error ? caught.message : String(caught))
+            }
+        },
+        [client, guarded]
+    )
     const saveDraft = useCallback(async () => {
         setSaveError(null)
         try {
@@ -137,7 +167,10 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     label="Skills"
                     badge={personalCount || undefined}
                     testId="skills-workspace-item"
-                    onPress={() => setOpen(true)}
+                    onPress={() => {
+                        setTab('marketplace')
+                        setOpen(true)
+                    }}
                 />
             </WorkspacePortal>
             {pickerHome &&
@@ -156,10 +189,11 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                 shell={ctx.shell}
                 kind="panel"
                 id="skills.panel"
+                size="wide"
                 open={open}
                 onClose={() => setOpen(false)}
                 title="Skills"
-                subtitle="Bundles the agent can follow: shipped with it, the company's, or your own."
+                subtitle={tabSubtitle(tab, config.publishing, config.ui)}
                 dismissable={!busy}
                 testId="skills-panel"
             >
@@ -169,15 +203,17 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     busy={busy}
                     onImportZip={(zip, name) => guarded(() => client.importZip(zip, name))}
                     onImportFiles={(name, entries) => guarded(() => client.importFiles(name, entries))}
-                    onExport={exportSkill}
-                    onDelete={(skill) => guarded(() => client.remove(skill.name))}
                     onEdit={openEditor}
                     publishing={config.publishing}
                     company={company}
+                    companyFailed={companyFailed}
                     onShowCompany={showCompany}
                     onPublish={(name, notes) => guarded(() => client.publish(name, notes)).then(() => undefined)}
                     onEditCompany={editCompany}
                     onSetAdded={(skill, added) => guarded(() => client.setAdded(skill.name, added))}
+                    tab={tab}
+                    onTabChange={setTab}
+                    ui={config.ui}
                 />
             </ShellSurface>
             {/* The editor is a drawer over the panel: the list stays in view, Esc closes the drawer alone. */}
@@ -212,6 +248,9 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                         error={saveError}
                         onStateChange={setDraft}
                         onCopy={(seed) => openEditor({ kind: 'new', seed })}
+                        onExport={exportFromEditor}
+                        onDelete={deleteFromEditor}
+                        busy={busy}
                     />
                 )}
             </ShellSurface>
@@ -224,11 +263,11 @@ export default plugin
 
 export { SkillPicker, invocationText, slashCommandsOf } from './SkillPicker'
 export type { SkillPickerProps } from './SkillPicker'
-export { SkillsPanel } from './SkillsPanel'
-export type { SkillsPanelProps } from './SkillsPanel'
+export { SkillsPanel, tabSubtitle } from './SkillsPanel'
+export type { SkillsPanelProps, SkillsTab } from './SkillsPanel'
 export { SkillEditor } from './SkillEditor'
 export type { EditorTarget, SkillEditorProps, SkillEditorState } from './SkillEditor'
 export { readSkillMd, writeSkillMd } from './frontmatter'
 export type { InvocationMode, SkillDocument, SkillFields } from './frontmatter'
-export { bundleFromPicked, composeSkillMd, parseSkillsConfig, skillTemplate, SkillsClient, suggestName } from './api'
-export type { PickerPlacement, SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api'
+export { bundleFromPicked, composeSkillMd, DEFAULT_UI_TEXT, parseSkillsConfig, skillTemplate, SkillsClient, suggestName } from './api'
+export type { PickerPlacement, SkillsUiText, SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api'

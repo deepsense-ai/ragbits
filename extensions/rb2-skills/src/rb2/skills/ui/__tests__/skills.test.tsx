@@ -1,12 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatStore } from '@ragbits/agui'
 import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
-import { bundleFromPicked, composeSkillMd, parseSkillsConfig, skillTemplate, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type Submission } from '../src/api'
+import { bundleFromPicked, composeSkillMd, DEFAULT_UI_TEXT, parseSkillsConfig, skillTemplate, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type Submission } from '../src/api'
 import plugin from '../src/index'
 import { SkillEditor, type SkillEditorState } from '../src/SkillEditor'
 import { invocationText, SkillPicker } from '../src/SkillPicker'
-import { SkillsPanel } from '../src/SkillsPanel'
+import { SkillsPanel, tabSubtitle } from '../src/SkillsPanel'
+import { companyStatus, latestSync, personalStatus, relativeTime } from '../src/status'
 
 afterEach(() => {
     cleanup()
@@ -42,6 +43,15 @@ describe('parseSkillsConfig', () => {
         expect(parseSkillsConfig({ personal: true, picker: 'composer' })?.picker).toBe('composer')
         expect(parseSkillsConfig({ personal: true, picker: 'off' })?.picker).toBe('off')
         expect(parseSkillsConfig({ personal: true, picker: 'sideways' })?.picker).toBe('above')
+    })
+    it('reads the panel words, falling back to the neutral ones when missing or malformed', () => {
+        expect(parseSkillsConfig({ personal: true })?.ui).toEqual(DEFAULT_UI_TEXT)
+        expect(parseSkillsConfig({ personal: true, ui: 'Northwind' })?.ui).toEqual(DEFAULT_UI_TEXT)
+        const ui = parseSkillsConfig({
+            personal: true,
+            ui: { app_name: 'Northwind', core_owner: 'dOS team', shipped_owner: 42, organization: '  ', review_noun: 'pull request', subtitles: { core: 'Ours.', personal: 7, other: 'x' } },
+        })?.ui
+        expect(ui).toEqual({ ...DEFAULT_UI_TEXT, app_name: 'Northwind', core_owner: 'dOS team', review_noun: 'pull request', subtitles: { core: 'Ours.' } })
     })
 })
 
@@ -91,50 +101,702 @@ describe('SkillPicker', () => {
     })
 })
 
-describe('SkillsPanel', () => {
-    it('shows what will not run, and offers edit, export and delete on personal skills only', async () => {
-        const onDelete = vi.fn().mockResolvedValue(undefined)
-        const onEdit = vi.fn()
-        render(
-            <SkillsPanel
-                listing={{
-                    format: 'claude-code-skills-2026-09',
-                    limits: { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files: 1 },
-                    skills: [
-                        skill({
-                            unavailable: [
-                                { kind: 'hooks', detail: 'frontmatter hooks (PreToolUse) are not registered', executes: true },
-                                { kind: 'model', detail: '`model: x` is not applied', executes: false },
-                            ],
-                            files: [{ path: 'scripts/run.sh', content_type: 'text/x-shellscript', size: 10 }],
-                        }),
-                        skill({ namespace: 'shipped', name: 'house', menu_name: 'house', mode: 'agent', user_invocable: false }),
-                    ],
-                }}
-                error={null}
-                busy={false}
-                onImportZip={vi.fn()}
-                onImportFiles={vi.fn()}
-                onExport={vi.fn()}
-                onDelete={onDelete}
-                onEdit={onEdit}
-            />
+const limits = { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files: 1 }
+const submission = (over: Partial<Submission>): Submission => ({ state: 'open', url: 'https://github.test/pull/7', number: 7, kind: 'publish', notes: '', ...over })
+const company = (over: Partial<CompanySkill>): CompanySkill => ({
+    name: 'refund', description: 'When money is owed.', tier: 'contrib', version: 3, added: false, mine: false, draft: false, submission: null,
+    status: 'published', commit: 'c1', synced_at: null, author: { id: null, display_name: null }, tags: null, counts: null, ...over,
+})
+type PanelProps = React.ComponentProps<typeof SkillsPanel>
+const baseProps = (): PanelProps => ({
+    listing: { format: 'f', limits, skills: [] },
+    error: null,
+    busy: false,
+    onImportZip: vi.fn(),
+    onImportFiles: vi.fn(),
+    onEdit: vi.fn(),
+})
+const panel = (props: Partial<PanelProps>) => {
+    const view = render(<SkillsPanel {...baseProps()} {...props} />)
+    return { ...view, rerender: (next: Partial<PanelProps>) => view.rerender(<SkillsPanel {...baseProps()} {...next} />) }
+}
+const openTab = (name: 'Marketplace' | 'Core' | 'Personal' | 'Submissions') => fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${name}`) }))
+const menuItems = (name: string) => {
+    fireEvent.click(screen.getByTestId(`manage-${name}`))
+    return screen.getAllByRole('menuitem').map((item) => item.textContent)
+}
+const rowNames = (prefix: string) => screen.queryAllByTestId(new RegExp(`^${prefix}`)).map((row) => row.dataset.testid!.slice(prefix.length))
+/** A disabled button that stays focusable and says why: `aria-disabled` and a tooltip as its description. */
+const expectBlocked = (button: HTMLElement, reason: string) => {
+    expect(button).not.toBeDisabled()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveAccessibleDescription(reason)
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)).toHaveAttribute('role', 'tooltip')
+}
+const expectComingSoon = (button: HTMLElement) => expectBlocked(button, 'Coming soon')
+const tabActions = () =>
+    within(screen.getByTestId('tab-actions'))
+        .queryAllByRole('button')
+        .map((button) => button.textContent?.trim())
+
+describe('skill status', () => {
+    it.each([
+        [undefined, 'private'],
+        [null, 'private'],
+        ['open', 'in_review'],
+        ['changes_requested', 'changes_requested'],
+        ['checks_failed', 'checks_failed'],
+        ['closed', 'declined'],
+        ['merged', 'public'],
+    ] as const)('a personal skill with a %s pull request is %s', (state, status) => {
+        expect(personalStatus(skill({ submission: state ? submission({ state }) : state }), null)).toBe(status)
+    })
+
+    it('a personal skill the caller published is public unless a new version is in review, changed or declined', () => {
+        const published = [company({ mine: true })]
+        expect(personalStatus(skill({}), published)).toBe('public')
+        expect(personalStatus(skill({ submission: submission({ state: 'open' }) }), published)).toBe('in_review')
+        expect(personalStatus(skill({ submission: submission({ state: 'changes_requested' }) }), published)).toBe('changes_requested')
+        expect(personalStatus(skill({ submission: submission({ state: 'checks_failed' }) }), published)).toBe('checks_failed')
+        expect(personalStatus(skill({ submission: submission({ state: 'closed' }) }), published)).toBe('declined')
+        expect(personalStatus(skill({}), [company({ mine: false })])).toBe('private')
+    })
+
+    it.each([
+        ['published', 'public'],
+        ['in_review', 'in_review'],
+        ['changes_requested', 'changes_requested'],
+        ['checks_failed', 'checks_failed'],
+        ['not_accepted', 'declined'],
+        ['removal_in_review', 'removal_in_review'],
+    ] as const)('the author sees %s as %s; anyone else sees public', (status, shown) => {
+        expect(companyStatus(company({ mine: true, status }))).toBe(shown)
+        expect(companyStatus(company({ mine: false, status }))).toBe('public')
+    })
+
+    it('says how long ago the newest sync was', () => {
+        const now = Date.parse('2026-12-15T12:00:00Z')
+        expect(relativeTime('2026-12-15T11:59:30Z', now)).toBe('just now')
+        expect(relativeTime('2026-12-15T11:55:00Z', now)).toBe('5 minutes ago')
+        expect(relativeTime('2026-12-14T12:00:00Z', now)).toBe('yesterday')
+        expect(relativeTime('not a time', now)).toBe('not a time')
+        expect(latestSync([company({ synced_at: '2026-12-14T10:00:00Z' }), company({ synced_at: null }), company({ synced_at: '2026-12-15T10:00:00Z' })])).toBe('2026-12-15T10:00:00Z')
+        expect(latestSync([company({})])).toBeNull()
+        expect(latestSync([company({ synced_at: 'later' }), company({ synced_at: '2026-12-15T10:00:00Z' })])).toBe('2026-12-15T10:00:00Z')
+        expect(relativeTime('2026-12-15T12:05:00Z', now)).toBe('just now')
+    })
+})
+
+describe('SkillsPanel tabs', () => {
+    it('opens on Marketplace and asks for the company list on opening and on each tab', () => {
+        const onShowCompany = vi.fn()
+        panel({ onShowCompany })
+        expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual(['Marketplace', 'Core', 'Personal', 'Submissions'])
+        expect(screen.getByRole('tab', { name: /^Marketplace/ })).toHaveAttribute('aria-selected', 'true')
+        expect(screen.getByText('Loading…')).toBeInTheDocument()
+        expect(onShowCompany).toHaveBeenCalledTimes(1)
+        openTab('Core')
+        expect(onShowCompany).toHaveBeenCalledTimes(2)
+        openTab('Personal')
+        expect(onShowCompany).toHaveBeenCalledTimes(3)
+        openTab('Submissions')
+        expect(onShowCompany).toHaveBeenCalledTimes(4)
+    })
+
+    it('reports the open tab to a host that shows it, and follows the tab the host gives', () => {
+        const onTabChange = vi.fn()
+        const { rerender } = panel({ tab: 'core', onTabChange, company: [] })
+        expect(screen.getByRole('tab', { name: /^Core/ })).toHaveAttribute('aria-selected', 'true')
+        openTab('Personal')
+        expect(onTabChange).toHaveBeenLastCalledWith('personal')
+        rerender({ tab: 'submissions', onTabChange, company: [] })
+        expect(screen.getByRole('tab', { name: /^Submissions/ })).toHaveAttribute('aria-selected', 'true')
+    })
+
+    it('splits the company skills by tier, sorts every tab by name and counts each', () => {
+        panel({
+            listing: { format: 'f', limits, skills: [skill({ name: 'zeta', menu_name: 'zeta' }), skill({ name: 'alpha', menu_name: 'alpha' })] },
+            company: [company({ name: 'tone', tier: 'core' }), company({ name: 'brief' }), company({ name: 'house', tier: 'core' }), company({ name: 'audit' }), company({ name: 'cite', mine: true })],
+            publishing: true,
+        })
+        expect(screen.getByTestId('tab-count-marketplace')).toHaveTextContent('3')
+        expect(screen.getByTestId('tab-count-core')).toHaveTextContent('2')
+        expect(screen.getByTestId('tab-count-personal')).toHaveTextContent('2')
+        expect(screen.getByTestId('tab-count-submissions')).toHaveTextContent('1')
+        expect(rowNames('company-skill-')).toEqual(['audit', 'brief', 'cite'])
+        openTab('Core')
+        expect(rowNames('company-skill-')).toEqual(['house', 'tone'])
+        openTab('Personal')
+        expect(rowNames('skill-personal-')).toEqual(['alpha', 'zeta'])
+    })
+
+    it('shows no company count until the list has loaded', () => {
+        panel({ company: null, publishing: true })
+        expect(screen.queryByTestId('tab-count-core')).toBeNull()
+        expect(screen.queryByTestId('tab-count-marketplace')).toBeNull()
+        expect(screen.queryByTestId('tab-count-submissions')).toBeNull()
+        expect(screen.getByTestId('tab-count-personal')).toHaveTextContent('0')
+    })
+
+    it('says when the company skills were last synced, and Marketplace and Core can refresh them', () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(Date.parse('2026-12-15T12:00:00Z'))
+        try {
+            const onShowCompany = vi.fn()
+            panel({ company: [company({ synced_at: '2026-12-15T11:00:00Z' }), company({ name: 'house', tier: 'core', synced_at: '2026-12-15T11:50:00Z' })], onShowCompany })
+            expect(screen.getByTestId('company-synced')).toHaveTextContent('Synced 10 minutes ago')
+            onShowCompany.mockClear()
+            fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+            expect(onShowCompany).toHaveBeenCalledTimes(1)
+            openTab('Core')
+            expect(screen.getByTestId('company-synced')).toHaveTextContent('Synced 10 minutes ago')
+            onShowCompany.mockClear()
+            fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+            expect(onShowCompany).toHaveBeenCalledTimes(1)
+            openTab('Personal')
+            expect(screen.queryByTestId('company-synced')).toBeNull()
+            expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('says so in one line when a company tab is empty', () => {
+        panel({ company: [], publishing: true })
+        expect(screen.getByText('No marketplace skills yet.')).toBeInTheDocument()
+        openTab('Core')
+        expect(screen.getByText('No core skills yet.')).toBeInTheDocument()
+        openTab('Submissions')
+        expect(screen.getByText('No submissions yet.')).toBeInTheDocument()
+    })
+
+    it('shows the error in every tab', () => {
+        panel({ error: 'boom', listing: null, company: null })
+        expect(screen.getByRole('alert')).toHaveTextContent('boom')
+        expect(screen.queryByText('Loading…')).toBeNull()
+        openTab('Personal')
+        expect(screen.getByRole('alert')).toHaveTextContent('boom')
+    })
+
+    it('puts every row in the same five slots, with no visible column headers', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({})] }, company: [company({ name: 'audit' }), company({ name: 'house', tier: 'core' })] })
+        const slots = (testId: string) => {
+            const row = screen.getByTestId(testId)
+            expect(row.className).toContain('grid-cols-[minmax(0,1fr)_160px_172px_102px_64px]')
+            return row.children.length
+        }
+        expect(slots('company-skill-audit')).toBe(5)
+        openTab('Core')
+        expect(slots('company-skill-house')).toBe(5)
+        openTab('Personal')
+        expect(slots('skill-personal-refund')).toBe(5)
+        expect(screen.queryByRole('columnheader')).toBeNull()
+        expect(screen.queryByText(/never run/)).toBeNull()
+    })
+})
+
+describe('tabSubtitle', () => {
+    it('points Personal to Submissions only when the server can publish', () => {
+        expect(tabSubtitle('personal', true)).toBe('Only you can see and use personal skills. To share one with your organization, submit it from Submissions.')
+        expect(tabSubtitle('personal', false)).toBe('Only you can see and use personal skills.')
+        expect(tabSubtitle('core', false)).toBe('Core skills come from the Core team or with this app itself, and are on for everyone.')
+    })
+
+    it('takes the app name, owners and organization from the config, and a subtitle given there as is', () => {
+        const ui = { ...DEFAULT_UI_TEXT, app_name: 'Northwind', core_owner: 'dOS team', organization: 'the company' }
+        expect(tabSubtitle('marketplace', true, ui)).toBe('Skills shared by people in the company. Switch on the ones you want to use.')
+        expect(tabSubtitle('core', true, ui)).toBe('Core skills come from the dOS team or with Northwind itself, and are on for everyone.')
+        expect(tabSubtitle('submissions', true, ui)).toBe(
+            'Submit a personal skill to share it with the company. A reviewer checks it first; the marketplace version stays until a change is merged.'
         )
-        expect(screen.getByText(/Not run here: frontmatter hooks/)).toBeInTheDocument()
-        expect(screen.getByText(/Not applied: `model: x`/)).toBeInTheDocument()
-        expect(screen.getByText(/invoked by agent only/)).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: 'Export refund' })).toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: 'Export house' })).toBeNull()
-        expect(screen.queryByRole('button', { name: 'Edit house' })).toBeNull()
-        fireEvent.click(screen.getByRole('button', { name: 'View house' }))
-        expect(onEdit).toHaveBeenLastCalledWith({ kind: 'view', skill: expect.objectContaining({ name: 'house' }) })
-        fireEvent.click(screen.getByRole('button', { name: 'Edit refund' }))
+        const own = { ...ui, subtitles: { core: 'Ours.', personal: 'Yours alone.' } }
+        expect(tabSubtitle('core', true, own)).toBe('Ours.')
+        expect(tabSubtitle('personal', true, own)).toBe('Yours alone. To share one with the company, submit it from Submissions.')
+        expect(tabSubtitle('personal', false, own)).toBe('Yours alone.')
+    })
+})
+
+describe('SkillsPanel words from the config', () => {
+    const ui = { ...DEFAULT_UI_TEXT, app_name: 'Northwind', core_owner: 'dOS team', shipped_owner: 'Northwind team', organization: 'the company', review_noun: 'pull request' }
+
+    it('names the owners and says who updates core skills', () => {
+        panel({
+            ui,
+            listing: { format: 'f', limits, skills: [skill({ namespace: 'shipped', name: 'brief', menu_name: 'brief' })] },
+            company: [company({ name: 'house', tier: 'core', added: true })],
+        })
+        openTab('Core')
+        expect(screen.getByTestId('company-skill-house')).toHaveTextContent('dOS team')
+        expect(screen.getByTestId('skill-shipped-brief')).toHaveTextContent('Northwind team')
+        expect(screen.getByRole('switch', { name: 'Use house' })).toHaveAccessibleDescription('Core skills are always on, so you cannot switch them off. The dOS team updates them.')
+        expect(screen.getByRole('switch', { name: 'Use brief' })).toHaveAccessibleDescription('Shipped skills come with Northwind and are always on, so you cannot switch them off.')
+    })
+
+    it('uses the review noun for the review link and its Manage entry', () => {
+        panel({ ui, company: [company({ mine: true, status: 'in_review', submission: submission({}) })], publishing: true })
+        openTab('Submissions')
+        expect(screen.getByRole('link', { name: 'In review, open pull request #7' })).toHaveAttribute('href', 'https://github.test/pull/7')
+        expect(menuItems('refund')).toEqual(['Edit', 'Open pull request'])
+    })
+
+    it('names the organization where submitting is off', () => {
+        panel({ ui, publishing: false })
+        openTab('Submissions')
+        expect(screen.getByTestId('submissions-unavailable')).toHaveTextContent('the marketplace shows the skills already shared in the company.')
+    })
+
+    it('uses neutral words without a config', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({ namespace: 'shipped', name: 'brief', menu_name: 'brief' })] }, company: [company({ name: 'house', tier: 'core', added: true })] })
+        openTab('Core')
+        expect(screen.getByTestId('company-skill-house')).toHaveTextContent('Core team')
+        expect(screen.getByTestId('skill-shipped-brief')).toHaveTextContent('App team')
+        expect(document.body).not.toHaveTextContent(/Northwind|dOS/)
+    })
+})
+
+describe('SkillsPanel marketplace', () => {
+    it('switches a skill on and off through onSetAdded, with no status badge', async () => {
+        const onSetAdded = vi.fn().mockResolvedValue(undefined)
+        const { rerender } = panel({ company: [company({})], onSetAdded })
+        const off = screen.getByRole('switch', { name: 'Use refund' })
+        expect(off).toHaveAttribute('aria-checked', 'false')
+        expect(off).not.toHaveAttribute('aria-disabled')
+        expect(off.className).toContain('bg-ink-faint')
+        expect(off).toHaveTextContent('')
+        fireEvent.click(off)
+        await waitFor(() => expect(onSetAdded).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' }), true))
+        rerender({ company: [company({ added: true })], onSetAdded })
+        const on = screen.getByRole('switch', { name: 'Use refund' })
+        expect(on).toHaveAttribute('aria-checked', 'true')
+        expect(on.className).toContain('bg-accent')
+        fireEvent.click(on)
+        await waitFor(() => expect(onSetAdded).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'refund' }), false))
+        expect(screen.queryByTestId('status-refund')).toBeNull()
+    })
+
+    it('says why in the panel when switching fails', async () => {
+        panel({ company: [company({})], onSetAdded: vi.fn().mockRejectedValue(new Error('skill not found')) })
+        fireEvent.click(screen.getByRole('switch', { name: 'Use refund' }))
+        expect(await screen.findByRole('alert')).toHaveTextContent('skill not found')
+    })
+
+    it('shows the owner and when it was updated for others, and only You for the caller', () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(Date.parse('2026-12-15T12:00:00Z'))
+        try {
+            panel({
+                company: [
+                    company({ name: 'theirs', author: { id: 'u-1', display_name: 'Ada' }, synced_at: '2026-12-15T11:00:00Z' }),
+                    company({ name: 'anon', author: { id: 'u-2', display_name: null } }),
+                    company({ name: 'mine', mine: true, added: true, synced_at: '2026-12-15T11:00:00Z' }),
+                ],
+            })
+            expect(screen.getByTestId('owner-theirs')).toHaveTextContent('Ada')
+            expect(screen.getByTestId('updated-theirs')).toHaveTextContent('Updated 1 hour ago')
+            expect(screen.getByTestId('owner-anon')).toHaveTextContent('u-2')
+            expect(screen.queryByTestId('updated-anon')).toBeNull()
+            expect(screen.getByTestId('owner-mine')).toHaveTextContent('You')
+            expect(screen.queryByTestId('updated-mine')).toBeNull()
+            expect(screen.queryByTestId('not-published-mine')).toBeNull()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('gives every row a Details placeholder and no publish or manage action', () => {
+        panel({ company: [company({ name: 'theirs' }), company({ name: 'mine', mine: true, status: 'in_review', submission: submission({}) })], publishing: true })
+        const details = screen.getByRole('button', { name: 'Details of theirs' })
+        expectComingSoon(details)
+        expect(details.className).toContain('w-[102px]')
+        expect(details).toHaveAttribute('data-variant', 'bordered')
+        expect(details).not.toHaveAttribute('data-size')
+        expectComingSoon(screen.getByRole('button', { name: 'Details of mine' }))
+        expect(screen.queryByTestId('manage-mine')).toBeNull()
+        expect(screen.queryByRole('button', { name: /Publish|Submit/ })).toBeNull()
+    })
+
+    it('filters by search, on or off, and owner', () => {
+        panel({
+            company: [
+                company({ name: 'audit', description: 'Checks the books.', added: true }),
+                company({ name: 'brief', description: 'A short summary.' }),
+                company({ name: 'cite', mine: true }),
+            ],
+        })
+        expect(screen.queryByLabelText('Status')).toBeNull()
+        fireEvent.change(screen.getByLabelText('Search the marketplace'), { target: { value: 'books' } })
+        expect(rowNames('company-skill-')).toEqual(['audit'])
+        fireEvent.change(screen.getByLabelText('Search the marketplace'), { target: { value: '' } })
+        fireEvent.click(screen.getByRole('button', { name: 'On' }))
+        expect(rowNames('company-skill-')).toEqual(['audit'])
+        fireEvent.click(screen.getByRole('button', { name: 'Off' }))
+        expect(rowNames('company-skill-')).toEqual(['brief', 'cite'])
+        fireEvent.click(screen.getByRole('button', { name: 'All' }))
+        fireEvent.change(screen.getByLabelText('Owner:'), { target: { value: 'me' } })
+        expect(rowNames('company-skill-')).toEqual(['cite'])
+        fireEvent.change(screen.getByLabelText('Search the marketplace'), { target: { value: 'nothing like it' } })
+        expect(screen.getByText('No skills match these filters.')).toBeInTheDocument()
+    })
+})
+
+describe('SkillsPanel core', () => {
+    it('lists the owner, when it was updated and a Details placeholder, with no search', () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(Date.parse('2026-12-15T12:00:00Z'))
+        try {
+            panel({ company: [company({ name: 'house', tier: 'core', added: true, synced_at: '2026-12-14T12:00:00Z' })], onSetAdded: vi.fn() })
+            openTab('Core')
+            const row = screen.getByTestId('company-skill-house')
+            expect(row).toHaveAttribute('data-tier', 'core')
+            expect(row).toHaveTextContent('Core team')
+            expect(screen.getByTestId('updated-house')).toHaveTextContent('Updated yesterday')
+            expect(screen.queryByTestId('status-house')).toBeNull()
+            expect(screen.queryByRole('searchbox')).toBeNull()
+            expectComingSoon(screen.getByRole('button', { name: 'Details of house' }))
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('shows the switch on and locked, and says why on hover and focus', () => {
+        const onSetAdded = vi.fn()
+        panel({ company: [company({ name: 'house', tier: 'core', added: false })], onSetAdded })
+        openTab('Core')
+        const toggle = screen.getByRole('switch', { name: 'Use house' })
+        expect(toggle).toHaveAttribute('aria-checked', 'true')
+        expect(toggle).toHaveAttribute('aria-disabled', 'true')
+        expect(toggle.className).toContain('cursor-not-allowed')
+        expect(toggle.className).toContain('opacity-50')
+        expect(toggle).toHaveAccessibleDescription('Core skills are always on, so you cannot switch them off. The Core team updates them.')
+        const tip = screen.getByTestId('switch-tip-house')
+        expect(tip).toHaveAttribute('role', 'tooltip')
+        expect(tip.className).toContain('group-hover:visible')
+        expect(tip.className).toContain('group-focus-within:visible')
+        fireEvent.click(toggle)
+        expect(onSetAdded).not.toHaveBeenCalled()
+        expect(toggle).toHaveAttribute('aria-checked', 'true')
+    })
+
+    it('lists the skills shipped with this agent among the core ones, by name, with a working Details', () => {
+        const onEdit = vi.fn()
+        panel({
+            listing: { format: 'f', limits, skills: [skill({}), skill({ namespace: 'shipped', name: 'brief', menu_name: 'brief', mode: 'agent', updated_at: '2026-12-14T12:00:00Z' })] },
+            company: [company({ name: 'house', tier: 'core', added: true }), company({ name: 'access', tier: 'core', added: true })],
+            onEdit,
+        })
+        expect(screen.queryByTestId('skill-shipped-brief')).toBeNull()
+        openTab('Core')
+        expect(screen.getByTestId('tab-count-core')).toHaveTextContent('3')
+        const names = screen.getAllByRole('listitem').map((row) => row.getAttribute('data-testid'))
+        expect(names).toEqual(['company-skill-access', 'skill-shipped-brief', 'company-skill-house'])
+        expect(screen.getByTestId('skill-shipped-brief')).toHaveTextContent('App team')
+        expect(screen.queryByTestId('updated-brief')).toBeNull()
+        expect(screen.getByRole('switch', { name: 'Use brief' })).toHaveAttribute('aria-disabled', 'true')
+        expect(screen.getByRole('switch', { name: 'Use brief' })).toHaveAccessibleDescription('Shipped skills come with this app and are always on, so you cannot switch them off.')
+        expect(screen.getByTestId('switch-tip-brief')).not.toHaveTextContent('Core team')
+        fireEvent.click(screen.getByRole('button', { name: 'Details of brief' }))
+        expect(onEdit).toHaveBeenLastCalledWith({ kind: 'view', skill: expect.objectContaining({ name: 'brief' }) })
+    })
+
+    it('shows the shipped skills before the company list arrives, and when it never does', () => {
+        const shippedOnly = { format: 'f', limits, skills: [skill({ namespace: 'shipped', name: 'brief', menu_name: 'brief' })] }
+        const { unmount } = panel({ listing: shippedOnly, company: null })
+        openTab('Core')
+        expect(screen.getByTestId('skill-shipped-brief')).toBeInTheDocument()
+        expect(screen.getByText('Loading…')).toBeInTheDocument()
+        unmount()
+        panel({ listing: shippedOnly, company: null, error: 'company list failed' })
+        openTab('Core')
+        expect(screen.getByTestId('skill-shipped-brief')).toBeInTheDocument()
+        expect(screen.queryByText('Loading…')).toBeNull()
+    })
+})
+
+describe('SkillsPanel personal', () => {
+    it('marks a skill with parts that will not run, and opens the editor from Edit and New', () => {
+        const onEdit = vi.fn()
+        panel({
+            listing: {
+                format: 'f',
+                limits,
+                skills: [
+                    skill({ unavailable: [{ kind: 'hooks', detail: 'frontmatter hooks (PreToolUse) are not registered', executes: true }] }),
+                    skill({ namespace: 'shipped', name: 'house', menu_name: 'house' }),
+                ],
+            },
+            onEdit,
+        })
+        openTab('Personal')
+        const chip = screen.getByTestId('not-run-refund')
+        expect(chip.tagName).toBe('BUTTON')
+        expect(chip).toHaveAccessibleDescription('Not run here: frontmatter hooks (PreToolUse) are not registered')
+        expect(screen.getByTestId('not-run-tip-refund')).toHaveAttribute('role', 'tooltip')
+        expect(screen.queryByTestId('skill-shipped-house')).toBeNull()
+        const edit = screen.getByRole('button', { name: 'Edit refund' })
+        expect(edit.className).toContain('w-[102px]')
+        fireEvent.click(edit)
         expect(onEdit).toHaveBeenLastCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'refund' }) })
-        fireEvent.click(screen.getByRole('button', { name: /New skill/ }))
+        fireEvent.click(screen.getByRole('button', { name: 'New' }))
         expect(onEdit).toHaveBeenLastCalledWith({ kind: 'new' })
-        fireEvent.click(screen.getByRole('button', { name: 'Delete refund' }))
-        fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
-        await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
+        expect(screen.queryByRole('button', { name: /New skill/ })).toBeNull()
+    })
+
+    it('says when a skill was updated, and nothing for a copy of the caller’s company skill', () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(Date.parse('2026-12-15T12:00:00Z'))
+        try {
+            panel({
+                listing: {
+                    format: 'f',
+                    limits,
+                    skills: [
+                        skill({ name: 'own', menu_name: 'own', updated_at: '2026-12-15T11:55:00Z' }),
+                        skill({ name: 'copy', menu_name: 'copy', updated_at: '2026-12-15T11:55:00Z' }),
+                        skill({ name: 'theirs', menu_name: 'theirs', updated_at: '2026-12-15T11:55:00Z' }),
+                    ],
+                },
+                company: [company({ name: 'copy', mine: true }), company({ name: 'theirs', mine: false })],
+            })
+            openTab('Personal')
+            expect(screen.getByTestId('updated-own')).toHaveTextContent('Updated 5 minutes ago')
+            expect(screen.getByTestId('updated-theirs')).toHaveTextContent('Updated 5 minutes ago')
+            expect(screen.queryByTestId('updated-copy')).toBeNull()
+            expect(screen.queryByTestId('not-published-copy')).toBeNull()
+            expect(screen.queryByTestId('status-own')).toBeNull()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('shows the switch on and locked until personal skills can be switched off', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({})] } })
+        openTab('Personal')
+        const toggle = screen.getByRole('switch', { name: 'Use refund' })
+        expect(toggle).toHaveAttribute('aria-checked', 'true')
+        expect(toggle).toHaveAttribute('aria-disabled', 'true')
+        expect(toggle).toHaveAccessibleDescription('Switching personal skills off is coming soon.')
+        expect(screen.getByTestId('switch-tip-refund')).toHaveAttribute('role', 'tooltip')
+    })
+
+    it('counts the personal skills against the limit', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({})] } })
+        openTab('Personal')
+        expect(screen.getByTestId('personal-limit')).toHaveTextContent('1 of 10 personal skills')
+    })
+
+    it('filters by search, and on or off', () => {
+        panel({
+            listing: {
+                format: 'f',
+                limits,
+                skills: [skill({ name: 'refund', menu_name: 'refund', description: 'When money is owed.' }), skill({ name: 'brief', menu_name: 'brief', description: 'A short summary.' })],
+            },
+        })
+        openTab('Personal')
+        expect(screen.queryByLabelText('Status')).toBeNull()
+        fireEvent.change(screen.getByLabelText('Search personal skills'), { target: { value: 'MONEY' } })
+        expect(rowNames('skill-personal-')).toEqual(['refund'])
+        fireEvent.change(screen.getByLabelText('Search personal skills'), { target: { value: '' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Off' }))
+        expect(rowNames('skill-personal-')).toEqual([])
+        expect(screen.getByText('No skills match these filters.')).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'On' }))
+        expect(rowNames('skill-personal-')).toEqual(['brief', 'refund'])
+    })
+})
+
+describe('SkillsPanel submissions', () => {
+    it('lists the caller’s company skills and the personal skills sent for their first review, by name', () => {
+        panel({
+            listing: {
+                format: 'f',
+                limits,
+                skills: [
+                    skill({ name: 'zeta', menu_name: 'zeta', submission: submission({}) }),
+                    skill({ name: 'copy', menu_name: 'copy', submission: submission({ kind: 'version' }) }),
+                    skill({ name: 'plain', menu_name: 'plain' }),
+                    skill({ name: 'landed', menu_name: 'landed', submission: submission({ state: 'merged' }) }),
+                ],
+            },
+            company: [company({ name: 'copy', mine: true, status: 'in_review' }), company({ name: 'alpha', tier: 'core', mine: true }), company({ name: 'other' })],
+            publishing: true,
+        })
+        openTab('Submissions')
+        expect(rowNames('submission-')).toEqual(['alpha', 'copy', 'zeta'])
+        expect(screen.getByTestId('tab-count-submissions')).toHaveTextContent('3')
+        expect(screen.queryByRole('switch')).toBeNull()
+    })
+
+    it.each([
+        ['published', 'public', 'Public'],
+        ['in_review', 'in_review', 'In review'],
+        ['changes_requested', 'changes_requested', 'Changes requested'],
+        ['checks_failed', 'checks_failed', 'Checks failed'],
+        ['not_accepted', 'declined', 'Declined'],
+        ['removal_in_review', 'removal_in_review', 'In review'],
+    ] as const)('shows a company skill that is %s as %s, with nothing in the sync slot', (status, shown, label) => {
+        panel({ company: [company({ mine: true, status })], publishing: true })
+        openTab('Submissions')
+        const badge = screen.getByTestId('status-refund')
+        expect(badge).toHaveAttribute('data-status', shown)
+        expect(badge).toHaveTextContent(label)
+        expect(screen.queryByTestId('not-published-refund')).toBeNull()
+    })
+
+    it.each([
+        ['open', 'In review', 'Only in Personal until a reviewer merges it.'],
+        ['changes_requested', 'Changes requested', 'Only in Personal until a reviewer merges it.'],
+        ['checks_failed', 'Checks failed', 'Only in Personal until a reviewer merges it.'],
+        ['closed', 'Declined', 'Only in Personal. A reviewer declined it, so it is not in the marketplace.'],
+    ] as const)('shows a first submission that is %s as %s and Not published', (state, label, tip) => {
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state }) })] }, company: [], publishing: true })
+        openTab('Submissions')
+        const badge = screen.getByTestId('status-refund')
+        expect(badge).toHaveTextContent(label)
+        expect(badge).toHaveAttribute('href', 'https://github.test/pull/7')
+        const pill = screen.getByTestId('not-published-refund')
+        expect(pill).toHaveTextContent('Not published')
+        expect(pill.tagName).toBe('BUTTON')
+        expect(pill).toHaveAccessibleDescription(tip)
+        expect(screen.getByTestId('not-published-tip-refund')).toHaveAttribute('role', 'tooltip')
+    })
+
+    it('renders a non-http pull request url as text without a link', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ url: 'javascript:alert(1)' }) })] }, company: [], publishing: true })
+        openTab('Submissions')
+        expect(screen.getByTestId('status-refund')).not.toHaveAttribute('href')
+    })
+
+    it('Submit lists the personal skills not in the marketplace and not waiting for a reviewer, and sends one', async () => {
+        const onPublish = vi.fn().mockResolvedValue(undefined)
+        panel({
+            listing: {
+                format: 'f',
+                limits,
+                skills: [
+                    skill({ name: 'zeta', menu_name: 'zeta' }),
+                    skill({ name: 'alpha', menu_name: 'alpha', submission: submission({ state: 'closed' }) }),
+                    skill({ name: 'open', menu_name: 'open', submission: submission({ state: 'open' }) }),
+                    skill({ name: 'asked', menu_name: 'asked', submission: submission({ state: 'changes_requested' }) }),
+                    skill({ name: 'fixing', menu_name: 'fixing', submission: submission({ state: 'checks_failed' }) }),
+                    skill({ name: 'copy', menu_name: 'copy' }),
+                    skill({ name: 'landed', menu_name: 'landed', submission: submission({ state: 'merged' }) }),
+                    skill({ name: 'hooks', menu_name: 'hooks', unavailable: [{ kind: 'hooks', detail: 'hooks are not registered', executes: true }] }),
+                    skill({ name: 'model', menu_name: 'model', unavailable: [{ kind: 'model', detail: '`model: x` is not applied', executes: false }] }),
+                ],
+            },
+            company: [company({ name: 'copy', mine: true })],
+            publishing: true,
+            onPublish,
+        })
+        openTab('Submissions')
+        const submit = screen.getByTestId('submissions-submit')
+        expect(submit).toHaveAttribute('data-variant', 'solid')
+        fireEvent.click(submit)
+        expect(screen.getByRole('menu').dataset.surface).toBe('menu')
+        expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['/alpha', '/asked', '/fixing', '/hooksHas parts that would run code', '/model', '/zeta'])
+        const refused = screen.getByTestId('submit-hooks')
+        expect(refused).toHaveAttribute('aria-disabled', 'true')
+        fireEvent.click(refused)
+        expect(onPublish).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('menuitem', { name: '/zeta' }))
+        await waitFor(() => expect(onPublish).toHaveBeenCalledWith('zeta', ''))
+    })
+
+    it('Submit says when there is nothing to submit, and shows the reason a submission fails', async () => {
+        const onPublish = vi.fn().mockRejectedValue(new Error('a company skill named refund already exists'))
+        const { rerender } = panel({ listing: { format: 'f', limits, skills: [] }, company: [], publishing: true, onPublish })
+        openTab('Submissions')
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        const none = screen.getByRole('menuitem', { name: 'No personal skills to submit' })
+        expect(none).toHaveAttribute('aria-disabled', 'true')
+        fireEvent.click(none)
+        expect(onPublish).not.toHaveBeenCalled()
+        expect(screen.getByRole('menu')).toBeInTheDocument()
+        fireEvent.keyDown(none, { key: 'Escape' })
+
+        rerender({ listing: { format: 'f', limits, skills: [skill({})] }, company: [], publishing: true, onPublish, tab: 'submissions' })
+        fireEvent.click(screen.getByTestId('submissions-submit'))
+        fireEvent.click(screen.getByRole('menuitem', { name: '/refund' }))
+        expect(await screen.findByRole('alert')).toHaveTextContent('already exists')
+    })
+
+    it('Manage on a company skill edits it, then submits the new version with notes', async () => {
+        const onEditCompany = vi.fn().mockResolvedValue(undefined)
+        const onPublish = vi.fn().mockResolvedValue(undefined)
+        const { rerender } = panel({ company: [company({ mine: true })], publishing: true, onEditCompany, onPublish })
+        openTab('Submissions')
+        const manage = screen.getByTestId('manage-refund')
+        expect(manage.className).toContain('w-[102px]')
+        expect(manage).not.toHaveAttribute('data-size')
+        expect(menuItems('refund')).toEqual(['Edit'])
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
+        await waitFor(() => expect(onEditCompany).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
+
+        rerender({ company: [company({ mine: true, draft: true })], publishing: true, onEditCompany, onPublish, tab: 'submissions' })
+        expect(screen.queryByTestId('draft-refund')).toBeNull()
+        expect(screen.queryByTestId('notes-refund')).toBeNull()
+        expect(menuItems('refund')).toEqual(['Submit new version'])
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Submit new version' }))
+        fireEvent.change(screen.getByTestId('notes-refund'), { target: { value: ' Clearer steps ' } })
+        fireEvent.click(screen.getByTestId('publish-version-refund'))
+        await waitFor(() => expect(onPublish).toHaveBeenCalledWith('refund', 'Clearer steps'))
+        expect(screen.queryByTestId('notes-refund')).toBeNull()
+    })
+
+    it('keeps the new-version form and its notes when the submission fails', async () => {
+        const onPublish = vi.fn().mockRejectedValueOnce(new Error('pull request failed')).mockResolvedValueOnce(undefined)
+        panel({ company: [company({ mine: true, draft: true })], publishing: true, onPublish, tab: 'submissions' })
+        fireEvent.click(screen.getByTestId('manage-refund'))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Submit new version' }))
+        fireEvent.change(screen.getByTestId('notes-refund'), { target: { value: 'Clearer steps' } })
+        fireEvent.click(screen.getByTestId('publish-version-refund'))
+        expect(await screen.findByRole('alert')).toHaveTextContent('pull request failed')
+        expect(screen.getByTestId('notes-refund')).toHaveValue('Clearer steps')
+        fireEvent.click(screen.getByTestId('publish-version-refund'))
+        await waitFor(() => expect(screen.queryByTestId('notes-refund')).toBeNull())
+        expect(onPublish).toHaveBeenLastCalledWith('refund', 'Clearer steps')
+    })
+
+    it('Manage on a company skill in review only opens its review', () => {
+        panel({ company: [company({ mine: true, draft: true, status: 'in_review', submission: submission({ kind: 'version' }) })], publishing: true, onPublish: vi.fn(), onEditCompany: vi.fn() })
+        openTab('Submissions')
+        expect(menuItems('refund')).toEqual(['Open review'])
+        expect(screen.getByRole('menuitem', { name: 'Open review' })).toHaveAttribute('href', 'https://github.test/pull/7')
+    })
+
+    it.each(['changes_requested', 'checks_failed'] as const)('Manage on a company skill whose new version is %s submits it again', (state) => {
+        panel({ company: [company({ mine: true, draft: true, status: state, submission: submission({ state, kind: 'version' }) })], publishing: true, onPublish: vi.fn(), onEditCompany: vi.fn() })
+        openTab('Submissions')
+        expect(screen.getByTestId('status-refund')).toHaveAttribute('data-status', state)
+        expect(menuItems('refund')).toEqual(['Submit new version', 'Open review'])
+    })
+
+    it('Manage is disabled when a company skill offers nothing', () => {
+        panel({ company: [company({ mine: true, draft: true, submission: submission({ url: 'javascript:alert(1)' }) })], publishing: true })
+        openTab('Submissions')
+        expectBlocked(screen.getByTestId('manage-refund'), 'Nothing to do with this skill here yet.')
+    })
+
+    it('Manage on a first submission edits the personal skill and opens its review', () => {
+        const onEdit = vi.fn()
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({}) })] }, company: [], publishing: true, onEdit })
+        openTab('Submissions')
+        expect(menuItems('refund')).toEqual(['Edit', 'Open review'])
+        expect(screen.getByRole('menuitem', { name: 'Open review' })).toHaveAttribute('href', 'https://github.test/pull/7')
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
+        expect(onEdit).toHaveBeenCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'refund' }) })
+    })
+
+    it('says submitting is not available when the server cannot publish', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({}) })] }, company: [company({ name: 'mine', mine: true })], publishing: false })
+        expect(screen.queryByTestId('tab-count-submissions')).toBeNull()
+        openTab('Submissions')
+        expectComingSoon(screen.getByTestId('submissions-submit'))
+        const placeholder = screen.getByTestId('submissions-unavailable')
+        expect(placeholder).toHaveTextContent('Submitting is not available here yet')
+        expect(placeholder).toHaveTextContent('We are working on it. Until then, your skills stay in Personal, and the marketplace shows the skills already shared in your organization.')
+        expect(rowNames('submission-')).toEqual([])
     })
 })
 
@@ -148,18 +810,8 @@ describe('SkillsPanel import', () => {
 
     it('says what an import became and takes the same folder again', async () => {
         const onImportFiles = vi.fn().mockResolvedValue(skill({ name: 'weekly-status', menu_name: 'weekly-status', revision_number: 3 }))
-        render(
-            <SkillsPanel
-                listing={{ format: 'f', limits: { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files: 1 }, skills: [skill({ name: 'weekly-status', menu_name: 'weekly-status', revision_number: 2 })] }}
-                error={null}
-                busy={false}
-                onImportZip={vi.fn()}
-                onImportFiles={onImportFiles}
-                onExport={vi.fn()}
-                onDelete={vi.fn()}
-                onEdit={vi.fn()}
-            />
-        )
+        panel({ listing: { format: 'f', limits, skills: [skill({ name: 'weekly-status', menu_name: 'weekly-status', revision_number: 2 })] }, onImportFiles })
+        openTab('Personal')
         const input = screen.getByTestId('dir-input') as HTMLInputElement
         const files = [picked('weekly-status/SKILL.md', '---\ndescription: x\n---\nBody\n')]
         fireEvent.change(input, { target: { files } })
@@ -171,183 +823,203 @@ describe('SkillsPanel import', () => {
         fireEvent.change(input, { target: { files } })
         await waitFor(() => expect(onImportFiles).toHaveBeenCalledTimes(2))
     })
+
+    it('Import offers a zip or a folder and opens the matching picker', () => {
+        panel({})
+        openTab('Personal')
+        const zipClick = vi.spyOn(screen.getByTestId('zip-input'), 'click')
+        const dirClick = vi.spyOn(screen.getByTestId('dir-input'), 'click')
+        fireEvent.click(screen.getByRole('button', { name: 'Import a skill' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Import zip' }))
+        expect(zipClick).toHaveBeenCalledTimes(1)
+        fireEvent.click(screen.getByRole('button', { name: 'Import a skill' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Import folder' }))
+        expect(dirClick).toHaveBeenCalledTimes(1)
+    })
+
+    it('the Import menu moves with the arrow keys and Esc closes it', () => {
+        panel({})
+        openTab('Personal')
+        const trigger = screen.getByRole('button', { name: 'Import a skill' })
+        fireEvent.click(trigger)
+        expect(trigger).toHaveAttribute('aria-expanded', 'true')
+        const [zip, folder] = screen.getAllByRole('menuitem')
+        expect(zip).toHaveFocus()
+        fireEvent.keyDown(zip, { key: 'ArrowDown' })
+        expect(folder).toHaveFocus()
+        fireEvent.keyDown(folder, { key: 'ArrowDown' })
+        expect(zip).toHaveFocus()
+        fireEvent.keyDown(zip, { key: 'End' })
+        expect(folder).toHaveFocus()
+        fireEvent.keyDown(folder, { key: 'Escape' })
+        expect(screen.queryByRole('menu')).toBeNull()
+        expect(trigger).toHaveFocus()
+    })
+
+    it('offers Export and Delete on the row when the host has export and delete but no editor', async () => {
+        const onExport = vi.fn().mockResolvedValue(undefined)
+        const onDelete = vi.fn().mockResolvedValue(undefined)
+        const { rerender } = panel({ onEdit: undefined, onExport, onDelete, listing: { format: 'f', limits, skills: [skill({})] } })
+        openTab('Personal')
+        expect(screen.queryByRole('button', { name: 'Edit refund' })).toBeNull()
+        expect(screen.getByTestId('manage-refund').className).toContain('w-[102px]')
+        expect(menuItems('refund')).toEqual(['Export', 'Delete'])
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Export' }))
+        await waitFor(() => expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
+
+        fireEvent.click(screen.getByTestId('manage-refund'))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+        expect(onDelete).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+        expect(screen.queryByRole('button', { name: 'Confirm delete refund' })).toBeNull()
+        fireEvent.click(screen.getByTestId('manage-refund'))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
+        await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
+
+        rerender({ onEdit: vi.fn(), onExport, onDelete, listing: { format: 'f', limits, skills: [skill({})] }, tab: 'personal' })
+        expect(screen.getByRole('button', { name: 'Edit refund' })).toBeInTheDocument()
+        expect(screen.queryByTestId('manage-refund')).toBeNull()
+    })
+
+    it('New and Edit are placeholders when the host has no editor', () => {
+        panel({ onEdit: undefined, listing: { format: 'f', limits, skills: [skill({})] } })
+        openTab('Personal')
+        expectComingSoon(screen.getByRole('button', { name: 'New' }))
+        expectComingSoon(screen.getByRole('button', { name: 'Edit refund' }))
+    })
 })
 
-describe('SkillsPanel publishing', () => {
-    const limits = { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files: 1 }
-    const submission = (over: Partial<Submission>): Submission => ({ state: 'open', url: 'https://github.test/pull/7', number: 7, kind: 'publish', notes: '', ...over })
-    const company = (over: Partial<CompanySkill>): CompanySkill => ({
-        name: 'refund', description: 'When money is owed.', tier: 'contrib', version: 3, added: false, mine: false, draft: false, submission: null,
-        status: 'published', commit: 'c1', synced_at: null, author: { id: null, display_name: null }, tags: null, counts: null, ...over,
-    })
-    const panel = (props: Partial<React.ComponentProps<typeof SkillsPanel>>) =>
-        render(
-            <SkillsPanel
-                listing={{ format: 'f', limits, skills: [] }}
-                error={null}
-                busy={false}
-                onImportZip={vi.fn()}
-                onImportFiles={vi.fn()}
-                onExport={vi.fn()}
-                onDelete={vi.fn()}
-                onEdit={vi.fn()}
-                publishing
-                {...props}
-            />
-        )
-    const openCompany = () => fireEvent.click(screen.getByRole('tab', { name: /company/i }))
-
-    it('publish shows in review with the pull request link', async () => {
-        const onPublish = vi.fn().mockResolvedValue(undefined)
-        const { rerender } = panel({ listing: { format: 'f', limits, skills: [skill({})] }, onPublish })
-        fireEvent.click(screen.getByTestId('publish-refund'))
-        await waitFor(() => expect(onPublish).toHaveBeenCalledWith('refund', ''))
-        rerender(
-            <SkillsPanel
-                listing={{ format: 'f', limits, skills: [skill({ submission: submission({}) })] }}
-                error={null} busy={false} onImportZip={vi.fn()} onImportFiles={vi.fn()} onExport={vi.fn()} onDelete={vi.fn()} onEdit={vi.fn()} publishing onPublish={onPublish}
-            />
-        )
-        const badge = screen.getByTestId('submission-refund')
-        expect(badge).toHaveAttribute('data-state', 'open')
-        expect(badge).toHaveAttribute('href', 'https://github.test/pull/7')
-        expect(badge).toHaveAttribute('target', '_blank')
-        expect(badge).toHaveAttribute('rel', 'noreferrer')
-        expect(screen.queryByTestId('publish-refund')).toBeNull()
+describe('SkillsPanel tab row and toolbar', () => {
+    it('puts each tab’s actions in the tab row', () => {
+        panel({ company: [company({ synced_at: '2026-12-15T11:00:00Z' })], onShowCompany: vi.fn(), publishing: true, onPublish: vi.fn() })
+        expect(tabActions()).toEqual(['Refresh'])
+        expect(screen.getByTestId('company-synced')).toBeInTheDocument()
+        openTab('Core')
+        expect(tabActions()).toEqual(['Refresh'])
+        openTab('Personal')
+        expect(tabActions()).toEqual(['Import', 'New'])
+        openTab('Submissions')
+        expect(tabActions()).toEqual(['Refresh', 'New'])
+        expect(screen.getByTestId('company-synced')).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'New submission' }))
+        expect(screen.getByRole('menuitem', { name: 'No personal skills to submit' })).toBeInTheDocument()
     })
 
-    it('renders a non-http pull request url as text without a link', () => {
-        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ url: 'javascript:alert(1)' }) })] } })
-        expect(screen.getByTestId('submission-refund')).not.toHaveAttribute('href')
+    it('keeps Submissions’ New in the tab row, with its reason, when submitting is off or the list is loading', () => {
+        const { rerender } = panel({ publishing: false })
+        openTab('Submissions')
+        expectComingSoon(within(screen.getByTestId('tab-actions')).getByRole('button', { name: 'New' }))
+        rerender({ publishing: true, onPublish: vi.fn(), company: null, tab: 'submissions' })
+        expectBlocked(screen.getByTestId('submissions-submit'), 'Loading the skills you can submit.')
     })
 
-    it('hides publish on the personal row of a draft working copy', () => {
-        panel({ listing: { format: 'f', limits, skills: [skill({})] }, company: [company({ mine: true, draft: true })], onPublish: vi.fn() })
-        expect(screen.queryByTestId('publish-refund')).toBeNull()
+    it('says why Import and New are off at the limit', () => {
+        const full = { ...limits, max_personal_skills: 1 }
+        panel({ listing: { format: 'f', limits: full, skills: [skill({})] } })
+        openTab('Personal')
+        const reason = 'You keep the most skills allowed (1); delete one first.'
+        expectBlocked(screen.getByTestId('personal-import'), reason)
+        expectBlocked(screen.getByTestId('personal-new'), reason)
     })
 
-    it('hides edit and publish new version when publishing is off', () => {
-        panel({ publishing: false, company: [company({ mine: true }), company({ name: 'other', mine: true, draft: true })], onEditCompany: vi.fn(), onPublish: vi.fn() })
-        openCompany()
-        expect(screen.queryByTestId('edit-company-refund')).toBeNull()
-        expect(screen.queryByTestId('publish-version-other')).toBeNull()
+    it('a blocked button is focusable and ignores clicks', () => {
+        const onShowCompany = vi.fn()
+        const props = baseProps()
+        panel({ ...props, company: [company({})], onShowCompany })
+        const details = screen.getByRole('button', { name: 'Details of refund' })
+        details.focus()
+        expect(details).toHaveFocus()
+        const shown = onShowCompany.mock.calls.length
+        fireEvent.click(details)
+        expect(screen.getByTestId('company-skill-refund')).toBeInTheDocument()
+        expect(screen.getByTestId('details-refund-reason')).toHaveTextContent('Coming soon')
+        expect(onShowCompany).toHaveBeenCalledTimes(shown)
+        for (const callback of [props.onImportZip, props.onImportFiles, props.onEdit]) expect(callback).not.toHaveBeenCalled()
+        expect(screen.queryByRole('menuitem')).toBeNull()
     })
 
-    it('hides publish when publishing is off', () => {
-        panel({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: false, onPublish: vi.fn() })
-        expect(screen.queryByTestId('publish-refund')).toBeNull()
+    it('a blocked Import opens no menu and no file input, by click, Enter or Space', () => {
+        const inputClick = vi.spyOn(HTMLInputElement.prototype, 'click')
+        panel({ listing: { format: 'f', limits: { ...limits, max_personal_skills: 1 }, skills: [skill({})] } })
+        openTab('Personal')
+        const button = screen.getByTestId('personal-import')
+        button.focus()
+        fireEvent.click(button)
+        fireEvent.keyDown(button, { key: 'Enter' })
+        fireEvent.keyDown(button, { key: ' ' })
+        expect(screen.queryByRole('menuitem')).toBeNull()
+        expect(inputClick).not.toHaveBeenCalled()
+        inputClick.mockRestore()
     })
 
-    it.each(['changes_requested', 'checks_failed', 'closed'] as const)('shows a %s badge linking to the pull request', (state) => {
-        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state }) })] }, onPublish: vi.fn() })
-        expect(screen.getByTestId('submission-refund')).toHaveAttribute('data-state', state)
-        expect(screen.getByTestId('submission-refund')).toHaveAttribute('href', 'https://github.test/pull/7')
+    it('a blocked New at the limit opens no editor, by click, Enter or Space', () => {
+        const props = baseProps()
+        panel({ ...props, listing: { format: 'f', limits: { ...limits, max_personal_skills: 1 }, skills: [skill({})] } })
+        openTab('Personal')
+        const button = screen.getByTestId('personal-new')
+        button.focus()
+        fireEvent.click(button)
+        fireEvent.keyDown(button, { key: 'Enter' })
+        fireEvent.keyDown(button, { key: ' ' })
+        expect(props.onEdit).not.toHaveBeenCalled()
     })
 
-    it('changes requested, checks failed and not accepted badges differ in text', () => {
-        const texts = (['changes_requested', 'checks_failed', 'closed'] as const).map((state) => {
-            const { unmount } = panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state }) })] } })
-            const text = screen.getByTestId('submission-refund').textContent
-            unmount()
-            return text
-        })
-        expect(new Set(texts).size).toBe(3)
-        expect(texts[1]).toBe('Checks failed')
+    it('disables Refresh and Submissions’ New while busy', () => {
+        const onShowCompany = vi.fn()
+        panel({ busy: true, publishing: true, onPublish: vi.fn(), company: [company({})], onShowCompany, tab: 'submissions' })
+        const shown = onShowCompany.mock.calls.length
+        const refresh = screen.getByTestId('skills-refresh')
+        expect(refresh).toBeDisabled()
+        fireEvent.click(refresh)
+        expect(onShowCompany).toHaveBeenCalledTimes(shown)
+        const submit = screen.getByRole('button', { name: 'New submission' })
+        expect(submit).toBeDisabled()
+        fireEvent.click(submit)
+        expect(screen.queryByRole('menuitem')).toBeNull()
     })
 
-    it('keeps publish on a personal skill whose checks failed', () => {
-        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state: 'checks_failed' }) })] }, onPublish: vi.fn() })
-        expect(screen.getByTestId('publish-refund')).toBeInTheDocument()
+    it('tells a failed company list from a loading one in Submissions’ New', () => {
+        panel({ publishing: true, onPublish: vi.fn(), company: null, companyFailed: true, tab: 'submissions' })
+        expectBlocked(screen.getByTestId('submissions-submit'), 'Could not load the marketplace. Use Refresh to try again.')
     })
 
-    it.each(['changes_requested', 'checks_failed'] as const)('keeps publish new version on a version whose %s', (state) => {
-        panel({ company: [company({ mine: true, draft: true, submission: submission({ state, kind: 'version' }) })], onPublish: vi.fn() })
-        openCompany()
-        expect(screen.getByTestId('submission-refund')).toHaveAttribute('data-state', state)
-        expect(screen.getByTestId('publish-version-refund')).toBeInTheDocument()
+    it('says below All, On and Off that they apply to this app only, in its own name', () => {
+        const { unmount } = panel({ company: [company({})] })
+        const group = screen.getByRole('group', { name: 'Show' })
+        expect(group).toHaveAccessibleDescription('On and Off apply to this app only.')
+        const tip = screen.getByTestId('on-off-tip')
+        expect(tip).toHaveAttribute('role', 'tooltip')
+        expect(tip.className).toContain('top-full')
+        unmount()
+        const { unmount: unmount2 } = panel({ company: [company({})], ui: { ...DEFAULT_UI_TEXT, app_name: 'Northwind' } })
+        expect(screen.getByRole('group', { name: 'Show' })).toHaveAccessibleDescription('On and Off apply to Northwind only.')
+        unmount2()
+        panel({ company: [company({})], ui: { ...DEFAULT_UI_TEXT, app_name: 'Northwind', on_off_note: 'Claude has its own settings.' } })
+        expect(screen.getByRole('group', { name: 'Show' })).toHaveAccessibleDescription('On and Off apply to Northwind only. Claude has its own settings.')
     })
 
-    it('contrib add toggles to remove', async () => {
-        const onSetAdded = vi.fn().mockResolvedValue(undefined)
-        const { rerender } = panel({ company: [company({})], onSetAdded })
-        openCompany()
-        fireEvent.click(screen.getByTestId('added-toggle-refund'))
-        await waitFor(() => expect(onSetAdded).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' }), true))
-        rerender(
-            <SkillsPanel
-                listing={{ format: 'f', limits, skills: [] }} company={[company({ added: true })]}
-                error={null} busy={false} onImportZip={vi.fn()} onImportFiles={vi.fn()} onExport={vi.fn()} onDelete={vi.fn()} onEdit={vi.fn()} onSetAdded={onSetAdded}
-            />
-        )
-        expect(screen.getByTestId('added-toggle-refund')).toHaveAttribute('aria-pressed', 'true')
-        fireEvent.click(screen.getByTestId('added-toggle-refund'))
-        await waitFor(() => expect(onSetAdded).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'refund' }), false))
-        expect(screen.getByTestId('company-skill-refund')).toHaveTextContent('v3')
-    })
-
-    it('core skills have no remove', () => {
-        panel({ company: [company({ name: 'house', tier: 'core', added: true })], onSetAdded: vi.fn() })
-        openCompany()
-        expect(screen.getByTestId('company-skill-house')).toHaveAttribute('data-tier', 'core')
-        expect(screen.queryByTestId('added-toggle-house')).toBeNull()
-    })
-
-    it('author edits and publishes a new version with notes', async () => {
-        const onEditCompany = vi.fn().mockResolvedValue(undefined)
-        const onPublish = vi.fn().mockResolvedValue(undefined)
-        const { rerender } = panel({ company: [company({ mine: true })], onEditCompany, onPublish })
-        openCompany()
-        expect(screen.queryByTestId('publish-version-refund')).toBeNull()
-        fireEvent.click(screen.getByTestId('edit-company-refund'))
-        await waitFor(() => expect(onEditCompany).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
-        rerender(
-            <SkillsPanel
-                listing={{ format: 'f', limits, skills: [] }} company={[company({ mine: true, draft: true })]}
-                error={null} busy={false} onImportZip={vi.fn()} onImportFiles={vi.fn()} onExport={vi.fn()} onDelete={vi.fn()} onEdit={vi.fn()} publishing onPublish={onPublish} onEditCompany={onEditCompany}
-            />
-        )
-        expect(screen.getByTestId('draft-refund')).toBeInTheDocument()
-        expect(screen.queryByTestId('edit-company-refund')).toBeNull()
-        fireEvent.change(screen.getByTestId('notes-refund'), { target: { value: 'Clearer steps' } })
-        fireEvent.click(screen.getByTestId('publish-version-refund'))
-        await waitFor(() => expect(onPublish).toHaveBeenCalledWith('refund', 'Clearer steps'))
-    })
-
-    it('shows the new version in review for the author', () => {
-        panel({ company: [company({ mine: true, draft: true, submission: submission({ kind: 'update' }) })], onPublish: vi.fn() })
-        openCompany()
-        const badge = screen.getByTestId('submission-refund')
-        expect(badge).toHaveAttribute('data-state', 'open')
-        expect(badge).toHaveAttribute('href', 'https://github.test/pull/7')
-        expect(screen.queryByTestId('publish-version-refund')).toBeNull()
-    })
-
-    it('shows conflict message on 409', async () => {
-        const onPublish = vi.fn().mockRejectedValue(new Error('a company skill named refund already exists'))
-        panel({ listing: { format: 'f', limits, skills: [skill({})] }, onPublish })
-        fireEvent.click(screen.getByTestId('publish-refund'))
-        expect(await screen.findByRole('alert')).toHaveTextContent('already exists')
+    it('has a 272px search, a visible Owner label and darker control borders', () => {
+        panel({ company: [company({})] })
+        const search = screen.getByRole('searchbox', { name: 'Search the marketplace' })
+        expect(search).toHaveAttribute('placeholder', 'Search by name or description')
+        expect(search.closest('label')!.className).toContain('w-[272px]')
+        expect(search.closest('label')!.className).toContain('border-ink-faint')
+        expect(screen.getByText('Owner:')).toBeVisible()
+        expect(screen.getByLabelText('Owner:').className).toContain('border-ink-faint')
+        expect(screen.getByRole('group', { name: 'Show' }).className).toContain('border-ink-faint')
+        expect(screen.getByRole('switch', { name: 'Use refund' }).className).toContain('bg-ink-faint')
     })
 })
 
 describe('SkillsPanel empty state', () => {
-    it('invites the first skill with the same actions the header shows later', () => {
+    it('invites the first skill with the toolbar actions', () => {
         const onEdit = vi.fn()
-        render(
-            <SkillsPanel
-                listing={{ format: 'f', limits: { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files: 1 }, skills: [] }}
-                error={null}
-                busy={false}
-                onImportZip={vi.fn()}
-                onImportFiles={vi.fn()}
-                onExport={vi.fn()}
-                onDelete={vi.fn()}
-                onEdit={onEdit}
-            />
-        )
+        panel({ onEdit })
+        openTab('Personal')
         expect(screen.getByText('No skills of your own yet')).toBeInTheDocument()
-        expect(screen.getByText('0 of 10')).toBeInTheDocument()
-        fireEvent.click(screen.getByRole('button', { name: /New skill/ }))
+        expect(screen.getByTestId('personal-limit')).toHaveTextContent('0 of 10 personal skills')
+        fireEvent.click(screen.getByRole('button', { name: 'New' }))
         expect(onEdit).toHaveBeenCalledWith({ kind: 'new' })
     })
 })
@@ -433,6 +1105,54 @@ describe('SkillEditor', () => {
         await waitFor(() => expect(screen.getByTestId('skill-md-input')).toHaveValue(stored))
         expect(screen.queryByTestId('skill-raw-toggle')).toBeNull()
         expect(screen.queryByTestId('skill-description-input')).toBeNull()
+    })
+
+    it('shows what will not run or apply, and the bundle facts, for an existing skill only', () => {
+        const existing = skill({
+            mode: 'agent',
+            unavailable: [
+                { kind: 'hooks', detail: 'frontmatter hooks (PreToolUse) are not registered', executes: true },
+                { kind: 'model', detail: '`model: x` is not applied', executes: false },
+            ],
+            files: [{ path: 'scripts/run.sh', content_type: 'text/x-shellscript', size: 10 }],
+            unknown_fields: ['color'],
+        })
+        const { rerender } = render(<SkillEditor target={{ kind: 'edit', skill: existing }} load={vi.fn().mockResolvedValue(detail({}))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
+        const notes = screen.getByTestId('skill-notes')
+        expect(notes).toHaveTextContent('invoked by agent only')
+        expect(notes).toHaveTextContent('[order]')
+        expect(notes).toHaveTextContent('1 bundled file')
+        expect(notes).toHaveTextContent('unknown fields kept: color')
+        expect(screen.getByRole('list', { name: 'Not run for refund' })).toHaveTextContent('Not run here: frontmatter hooks (PreToolUse) are not registered')
+        expect(screen.getByRole('list', { name: 'Not applied for refund' })).toHaveTextContent('Not applied: `model: x` is not applied')
+        rerender(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
+        expect(screen.queryByTestId('skill-notes')).toBeNull()
+    })
+
+    it('exports and deletes a personal skill, deleting only after the user confirms', async () => {
+        const onExport = vi.fn().mockResolvedValue(undefined)
+        const onDelete = vi.fn().mockResolvedValue(undefined)
+        const editor = (target: React.ComponentProps<typeof SkillEditor>['target']) => (
+            <SkillEditor target={target} load={vi.fn().mockResolvedValue(detail({}))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} onExport={onExport} onDelete={onDelete} />
+        )
+        const { rerender } = render(editor({ kind: 'edit', skill: skill({}) }))
+        fireEvent.click(screen.getByTestId('skill-export'))
+        expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' }))
+
+        fireEvent.click(screen.getByTestId('skill-delete'))
+        expect(onDelete).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+        expect(screen.queryByRole('button', { name: 'Confirm delete refund' })).toBeNull()
+        fireEvent.click(screen.getByTestId('skill-delete'))
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
+        await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
+
+        rerender(editor({ kind: 'new' }))
+        expect(screen.queryByTestId('skill-export')).toBeNull()
+        expect(screen.queryByTestId('skill-delete')).toBeNull()
+        rerender(editor({ kind: 'view', skill: skill({ namespace: 'shipped' }) }))
+        expect(screen.queryByTestId('skill-export')).toBeNull()
+        expect(screen.queryByTestId('skill-delete')).toBeNull()
     })
 
     it('loads a personal skill as stored and a shipped one read-only with a copy action', async () => {
@@ -554,6 +1274,19 @@ describe('skills plugin', () => {
         expect(three.bar).toBeEmptyDOMElement()
     })
 
+    it('shows the words from features.skills.ui in the panel and its subtitle', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => json(listing([skill({})]))))
+        const { ctx } = context({
+            featureConfig: { personal: true, format: 'f', limits: { max_personal_skills: 10 }, ui: { app_name: 'Northwind', core_owner: 'dOS team', organization: 'the company' } },
+        })
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        expect(await screen.findByText('Skills shared by people in the company. Switch on the ones you want to use.')).toBeInTheDocument()
+        openTab('Core')
+        expect(screen.getByText('Core skills come from the dOS team or with Northwind itself, and are on for everyone.')).toBeInTheDocument()
+    })
+
     it('adds a Skills entry to the workspace list that opens the panel surface', async () => {
         vi.stubGlobal('fetch', vi.fn(async () => json(listing([skill({}), skill({ namespace: 'shipped', name: 'house', menu_name: 'house' })]))))
         const { ctx, rail } = context()
@@ -572,8 +1305,24 @@ describe('skills plugin', () => {
         expect(panel).toHaveAttribute('role', 'dialog')
         expect(panel.parentElement).toHaveAttribute('data-surface', 'panel')
         expect(ctx.shell.current('panel')).toBe('skills.panel')
+        expect(panel).toHaveClass('max-w-[1040px]')
         expect(screen.getByRole('heading', { name: 'Skills' })).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: 'Export refund' })).toBeInTheDocument()
+        expect(screen.getByRole('tab', { name: /^Marketplace/ })).toHaveAttribute('aria-selected', 'true')
+
+        expect(screen.getByText('Skills shared by people in your organization. Switch on the ones you want to use.')).toBeInTheDocument()
+        openTab('Core')
+        expect(screen.getByText('Core skills come from the Core team or with this app itself, and are on for everyone.')).toBeInTheDocument()
+        openTab('Submissions')
+        expect(screen.getByText('Submit a personal skill to share it with your organization. A reviewer checks it first; the marketplace version stays until a change is merged.')).toBeInTheDocument()
+        openTab('Personal')
+        expect(screen.getByText('Only you can see and use personal skills.')).toBeInTheDocument()
+        expect(screen.getByTestId('skill-personal-refund')).toBeInTheDocument()
+
+        // Esc inside the Import menu closes the menu only; the next one closes the panel.
+        fireEvent.click(screen.getByRole('button', { name: 'Import a skill' }))
+        fireEvent.keyDown(screen.getAllByRole('menuitem')[0], { key: 'Escape' })
+        expect(screen.queryByRole('menu')).toBeNull()
+        expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
 
         fireEvent.keyDown(document, { key: 'Escape' })
         await waitFor(() => expect(screen.queryByTestId('skills-panel')).toBeNull())
@@ -598,7 +1347,8 @@ describe('skills plugin', () => {
         render(<Ui ctx={ctx} />)
         fireEvent.click(await screen.findByTestId('skills-workspace-item'))
         await screen.findByTestId('skills-panel')
-        fireEvent.click(screen.getByRole('button', { name: 'Edit refund' }))
+        fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit refund' }))
         const drawer = await screen.findByTestId('skills-editor')
         expect(drawer.parentElement).toHaveAttribute('data-surface', 'drawer')
         expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
@@ -611,6 +1361,33 @@ describe('skills plugin', () => {
         expect(JSON.parse(String(save?.init?.body))).toEqual({ name: 'refund', skill_md: stored + 'Politely.\n' })
         // The list is reloaded after the save; the panel stayed open beneath the drawer.
         expect(calls.filter((call) => call.url.endsWith('/api/skills')).length).toBeGreaterThanOrEqual(2)
+        expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
+    })
+
+    it('deletes a skill from the editor through DELETE /api/skills/personal and closes the drawer', async () => {
+        const calls: { url: string; init?: RequestInit }[] = []
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string, init?: RequestInit) => {
+                calls.push({ url, init })
+                if (url.includes('/api/skills/skill?')) return json({ ...skill({}), body: 'Refund order $0.', skill_md: null, frontmatter: {} })
+                if (url.includes('/api/skills/personal?')) return json({})
+                return json(listing([skill({})]))
+            })
+        )
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        await screen.findByTestId('skills-panel')
+        fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit refund' }))
+        await screen.findByTestId('skills-editor')
+        fireEvent.click(screen.getByTestId('skill-delete'))
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
+        await waitFor(() => expect(screen.queryByTestId('skills-editor')).toBeNull())
+        const removal = calls.find((call) => call.url.includes('/api/skills/personal?name=refund'))
+        expect(removal?.init?.method).toBe('DELETE')
         expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
     })
 

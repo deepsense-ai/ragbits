@@ -34,6 +34,11 @@ export interface SkillEditorProps {
     onStateChange: (state: SkillEditorState) => void
     /** A shipped skill's text as the seed of a new personal one. */
     onCopy: (seed: string) => void
+    /** Download one of the user's own skills as a zip. */
+    onExport?: (skill: SkillSummary) => Promise<void>
+    /** Delete one of the user's own skills, after the user confirms. */
+    onDelete?: (skill: SkillSummary) => Promise<void>
+    busy?: boolean
 }
 
 /** The format's caps, as the server applies them (`bundle.py`): the menu line, and the body. */
@@ -51,6 +56,48 @@ const FIELD = 'w-full rounded-md border border-line bg-surface px-2.5 py-1.5 tex
 const LABEL = 'text-xs font-medium text-ink-muted'
 const HINT = 'text-xs text-ink-faint'
 
+const MODE_LABEL: Record<SkillSummary['mode'], string> = {
+    both: 'you and the agent',
+    user: 'you only',
+    agent: 'agent only',
+    neither: 'nobody (disabled)',
+}
+
+/** What will not run or apply here, and the bundle's facts, for a skill that already exists. */
+function SkillNotes({ skill }: { skill: SkillSummary }) {
+    const executes = skill.unavailable.filter((item) => item.executes)
+    const settings = skill.unavailable.filter((item) => !item.executes)
+    const facts: ReactNode[] = [<span key="mode">invoked by {MODE_LABEL[skill.mode]}</span>]
+    if (skill.argument_hint) facts.push(<span key="hint" className="font-mono">{skill.argument_hint}</span>)
+    if (skill.files.length > 0) {
+        facts.push(
+            <span key="files" title={skill.files.map((f) => f.path).join('\n')}>
+                {skill.files.length} bundled file{skill.files.length === 1 ? '' : 's'}
+            </span>
+        )
+    }
+    if (skill.unknown_fields.length > 0) facts.push(<span key="unknown">unknown fields kept: {skill.unknown_fields.join(', ')}</span>)
+    return (
+        <div data-testid="skill-notes">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-faint">{facts}</div>
+            {executes.length > 0 && (
+                <ul className="mt-1.5 space-y-0.5 text-xs text-alert" aria-label={`Not run for ${skill.name}`}>
+                    {executes.map((item) => (
+                        <li key={item.kind}>⚠ Not run here: {item.detail}</li>
+                    ))}
+                </ul>
+            )}
+            {settings.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-xs text-ink-faint" aria-label={`Not applied for ${skill.name}`}>
+                    {settings.map((item) => (
+                        <li key={item.kind}>· Not applied: {item.detail}</li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    )
+}
+
 /** The first reason the server would refuse this text, or `null` when it is fit to save. */
 function problemWith(name: string, doc: SkillDocument | null, raw: boolean): string | null {
     if (name.trim() === '') return 'Give the skill a name.'
@@ -62,12 +109,13 @@ function problemWith(name: string, doc: SkillDocument | null, raw: boolean): str
     return null
 }
 
-export function SkillEditor({ target, load, error, onStateChange, onCopy }: SkillEditorProps) {
+export function SkillEditor({ target, load, error, onStateChange, onCopy, onExport, onDelete, busy = false }: SkillEditorProps) {
     const readOnly = target.kind === 'view'
     const [name, setName] = useState(target.kind === 'new' ? '' : target.skill.name)
     const [text, setText] = useState<string | null>(target.kind === 'new' ? (target.seed ?? skillTemplate('both')) : null)
     const [rawChosen, setRawChosen] = useState(false)
     const [loadError, setLoadError] = useState<string | null>(null)
+    const [confirming, setConfirming] = useState(false)
     const ids = { name: useId(), description: useId(), hint: useId(), body: useId(), text: useId() }
 
     useEffect(() => {
@@ -134,8 +182,45 @@ export function SkillEditor({ target, load, error, onStateChange, onCopy }: Skil
                             Make a copy
                         </button>
                     )}
+                    {target.kind === 'edit' && (onExport || onDelete) && (
+                        <span className="ml-auto inline-flex items-center gap-1.5">
+                            {confirming && onDelete ? (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => void onDelete(target.skill).finally(() => setConfirming(false))}
+                                        disabled={busy}
+                                        className="agui-button"
+                                        data-variant="solid"
+                                        data-tone="danger"
+                                        data-size="sm"
+                                        aria-label={`Confirm delete ${target.skill.name}`}
+                                    >
+                                        Delete
+                                    </button>
+                                    <button type="button" autoFocus onClick={() => setConfirming(false)} className="agui-button" data-variant="light" data-size="sm">
+                                        Keep
+                                    </button>
+                                </>
+                            ) : (
+                                <>
+                                    {onExport && (
+                                        <button type="button" onClick={() => void onExport(target.skill)} disabled={busy} className="agui-button" data-variant="bordered" data-size="sm" data-testid="skill-export">
+                                            Export
+                                        </button>
+                                    )}
+                                    {onDelete && (
+                                        <button type="button" onClick={() => setConfirming(true)} disabled={busy} className="agui-button" data-variant="bordered" data-tone="danger" data-size="sm" data-testid="skill-delete">
+                                            Delete
+                                        </button>
+                                    )}
+                                </>
+                            )}
+                        </span>
+                    )}
                 </div>
             )}
+            {target.kind !== 'new' && <SkillNotes skill={target.skill} />}
             {raw || fields === undefined ? (
                 <div className="flex min-h-0 flex-1 flex-col gap-1">
                     <div className="flex items-center justify-between gap-2">

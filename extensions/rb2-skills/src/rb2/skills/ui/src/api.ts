@@ -97,6 +97,52 @@ export interface SkillsListing {
 /** Where the chat shows the skills picker: above the composer, in its bar beside the text box, or not at all. */
 export type PickerPlacement = 'above' | 'composer' | 'off'
 
+/** The deployment's words for the panel (`features.skills.ui`); neutral ones when the server sends none. */
+export interface SkillsUiText {
+    app_name: string
+    /** Noun phrases the panel puts after "the": "Core skills come from the <core_owner>". */
+    core_owner: string
+    shipped_owner: string
+    /** Who a published skill is shared with: "Skills shared by people in <organization>". */
+    organization: string
+    review_noun: string
+    subtitles: Partial<Record<'marketplace' | 'core' | 'personal' | 'submissions', string>>
+    /** A second sentence for the On/Off tooltip. */
+    on_off_note?: string
+}
+
+export const DEFAULT_UI_TEXT: SkillsUiText = {
+    app_name: 'this app',
+    core_owner: 'Core team',
+    shipped_owner: 'App team',
+    organization: 'your organization',
+    review_noun: 'review',
+    subtitles: {},
+}
+
+const text = (value: unknown, fallback: string): string => (typeof value === 'string' && value.trim() ? value : fallback)
+
+export function parseUiText(raw: unknown): SkillsUiText {
+    if (typeof raw !== 'object' || raw === null) return DEFAULT_UI_TEXT
+    const ui = raw as Record<string, unknown>
+    const subtitles: SkillsUiText['subtitles'] = {}
+    if (typeof ui.subtitles === 'object' && ui.subtitles !== null) {
+        for (const tab of ['marketplace', 'core', 'personal', 'submissions'] as const) {
+            const line = (ui.subtitles as Record<string, unknown>)[tab]
+            if (typeof line === 'string' && line.trim()) subtitles[tab] = line
+        }
+    }
+    return {
+        app_name: text(ui.app_name, DEFAULT_UI_TEXT.app_name),
+        core_owner: text(ui.core_owner, DEFAULT_UI_TEXT.core_owner),
+        shipped_owner: text(ui.shipped_owner, DEFAULT_UI_TEXT.shipped_owner),
+        organization: text(ui.organization, DEFAULT_UI_TEXT.organization),
+        review_noun: text(ui.review_noun, DEFAULT_UI_TEXT.review_noun),
+        subtitles,
+        ...(typeof ui.on_off_note === 'string' && ui.on_off_note.trim() ? { on_off_note: ui.on_off_note } : {}),
+    }
+}
+
 export interface SkillsConfig {
     personal: boolean
     /** Whether the server can open pull requests: Publish and Edit hide without it. */
@@ -104,12 +150,13 @@ export interface SkillsConfig {
     format: string | null
     picker: PickerPlacement
     limits: { max_personal_skills: number; max_bundle_bytes: number; max_bundle_files: number } | null
+    ui: SkillsUiText
 }
 
 /** `features.skills` — static: that personal skills exist, the format, the limits. Never a name. */
 export function parseSkillsConfig(featureConfig: unknown): SkillsConfig | null {
     if (typeof featureConfig !== 'object' || featureConfig === null) return null
-    const raw = featureConfig as { personal?: unknown; publishing?: unknown; format?: unknown; picker?: unknown; limits?: unknown }
+    const raw = featureConfig as { personal?: unknown; publishing?: unknown; format?: unknown; picker?: unknown; limits?: unknown; ui?: unknown }
     if (raw.personal !== true) return null
     const limits = raw.limits as SkillsConfig['limits'] | undefined
     return {
@@ -126,6 +173,7 @@ export function parseSkillsConfig(featureConfig: unknown): SkillsConfig | null {
                       max_bundle_files: Number(limits.max_bundle_files) || 0,
                   }
                 : null,
+        ui: parseUiText(raw.ui),
     }
 }
 
