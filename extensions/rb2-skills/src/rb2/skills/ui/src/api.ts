@@ -52,6 +52,14 @@ export interface CompanySkill {
     author: { id: string | null; display_name: string | null }
     tags: string[] | null
     counts: { votes: number | null; installs: number | null } | null
+    /** What the skill page shows for a skill that is not on: the same as a listed skill's; absent from an older server. */
+    mode?: SkillSummary['mode']
+    argument_hint?: string | null
+    unavailable?: UnavailableBehaviour[]
+    files?: BundleFile[]
+    metadata?: Record<string, unknown>
+    /** Where a person reads the source; `null` when the app gave none. */
+    source_url?: string | null
 }
 
 /** `GET /api/skills/company`: the company's skills, `core` first. */
@@ -81,11 +89,24 @@ export interface SkillSummary {
     submission?: Submission | null
 }
 
-/** One skill with its text: `skill_md` as stored for the caller's own, `null` for a shipped one. */
+/** One skill with its text: `skill_md` as stored for the caller's own, `null` otherwise. */
 export interface SkillDetail extends SkillSummary {
     body: string
     skill_md: string | null
     frontmatter: Record<string, unknown>
+}
+
+/** One file beside `SKILL.md`, as text (`GET /api/skills/file`). */
+export interface SkillFile {
+    path: string
+    content_type: string
+    size: number
+    text: string
+}
+
+/** Whether the file route sends a file's content: text, JSON and YAML; anything else is refused. */
+export function isTextFile(file: BundleFile): boolean {
+    return file.content_type.startsWith('text/') || file.content_type === 'application/json' || file.content_type === 'application/yaml'
 }
 
 export interface SkillsListing {
@@ -97,6 +118,20 @@ export interface SkillsListing {
 /** Where the chat shows the skills picker: above the composer, in its bar beside the text box, or not at all. */
 export type PickerPlacement = 'above' | 'composer' | 'off'
 
+/** Which skills a client row shows on: the company's (core and marketplace), shipped, or the caller's own. */
+export type ClientNamespace = 'company' | 'shipped' | 'personal'
+
+/**
+ * Another place a skill can be used, a row of the skill page's "Try it out", as the app declares it.
+ * `command` is a template with `{name}`, `{tier}` and `{marketplace}` (from `marketplaces` per tier).
+ */
+export type SkillClientRow = { label: string; text: string; namespaces: ClientNamespace[] } & (
+    | { action: 'link'; url: string }
+    | { action: 'command'; command: string; marketplaces: Record<string, string> }
+    | { action: 'export' }
+    | { action: 'soon' }
+)
+
 /** The deployment's words for the panel (`features.skills.ui`); neutral ones when the server sends none. */
 export interface SkillsUiText {
     app_name: string
@@ -107,20 +142,74 @@ export interface SkillsUiText {
     organization: string
     review_noun: string
     subtitles: Partial<Record<'marketplace' | 'core' | 'personal' | 'submissions', string>>
+    /** The label of the skill page's button to its source ("GitHub"); "Source" when not given. */
+    source_label?: string
+    /** Other places a skill can be used; none unless the app declares them. */
+    clients?: SkillClientRow[]
     /** A second sentence for the On/Off tooltip. */
     on_off_note?: string
 }
 
-export const DEFAULT_UI_TEXT: SkillsUiText = {
+export const DEFAULT_UI_TEXT: SkillsUiText & Required<Pick<SkillsUiText, 'source_label' | 'clients'>> = {
     app_name: 'this app',
     core_owner: 'Core team',
     shipped_owner: 'App team',
     organization: 'your organization',
     review_noun: 'review',
     subtitles: {},
+    source_label: 'Source',
+    clients: [],
 }
 
 const text = (value: unknown, fallback: string): string => (typeof value === 'string' && value.trim() ? value : fallback)
+
+const NAMESPACES: ClientNamespace[] = ['company', 'shipped', 'personal']
+
+/** Only http(s) URLs from the server become links: anything else stays text. */
+export function isWebUrl(url: string): boolean {
+    try {
+        return ['http:', 'https:'].includes(new URL(url).protocol)
+    } catch {
+        return false
+    }
+}
+
+/** One declared client row, or `null` when it is malformed: a bad row is left out, not guessed at. */
+function parseClient(raw: unknown): SkillClientRow | null {
+    if (typeof raw !== 'object' || raw === null) return null
+    const row = raw as Record<string, unknown>
+    if (typeof row.label !== 'string' || !row.label.trim()) return null
+    const namespaces = Array.isArray(row.namespaces) ? NAMESPACES.filter((namespace) => (row.namespaces as unknown[]).includes(namespace)) : NAMESPACES
+    const base = { label: row.label, text: typeof row.text === 'string' ? row.text : '', namespaces }
+    switch (row.action) {
+        case 'link':
+            return typeof row.url === 'string' && isWebUrl(row.url) ? { ...base, action: 'link', url: row.url } : null
+        case 'command': {
+            if (typeof row.command !== 'string' || !row.command.trim()) return null
+            const marketplaces: Record<string, string> = {}
+            if (typeof row.marketplaces === 'object' && row.marketplaces !== null) {
+                for (const [tier, name] of Object.entries(row.marketplaces)) if (typeof name === 'string') marketplaces[tier] = name
+            }
+            return { ...base, action: 'command', command: row.command, marketplaces }
+        }
+        case 'export':
+            return { ...base, action: 'export' }
+        case 'soon':
+            return { ...base, action: 'soon' }
+        default:
+            return null
+    }
+}
+
+/**
+ * The command of a `command` row for one skill, or `null` when the template needs a marketplace
+ * the row does not name for this tier.
+ */
+export function clientCommand(row: Extract<SkillClientRow, { action: 'command' }>, name: string, tier: string): string | null {
+    const marketplace = row.marketplaces[tier]
+    if (row.command.includes('{marketplace}') && marketplace === undefined) return null
+    return row.command.replaceAll('{name}', name).replaceAll('{tier}', tier).replaceAll('{marketplace}', marketplace ?? '')
+}
 
 export function parseUiText(raw: unknown): SkillsUiText {
     if (typeof raw !== 'object' || raw === null) return DEFAULT_UI_TEXT
@@ -139,6 +228,8 @@ export function parseUiText(raw: unknown): SkillsUiText {
         organization: text(ui.organization, DEFAULT_UI_TEXT.organization),
         review_noun: text(ui.review_noun, DEFAULT_UI_TEXT.review_noun),
         subtitles,
+        source_label: text(ui.source_label, DEFAULT_UI_TEXT.source_label),
+        clients: Array.isArray(ui.clients) ? ui.clients.map(parseClient).filter((row): row is SkillClientRow => row !== null) : [],
         ...(typeof ui.on_off_note === 'string' && ui.on_off_note.trim() ? { on_off_note: ui.on_off_note } : {}),
     }
 }
@@ -201,6 +292,11 @@ export class SkillsClient {
     async get(name: string, namespace?: SkillSummary['namespace']): Promise<SkillDetail> {
         const query = new URLSearchParams({ name, ...(namespace ? { namespace } : {}) })
         return (await this.request(`/api/skills/skill?${query}`)).json() as Promise<SkillDetail>
+    }
+
+    async getFile(namespace: SkillSummary['namespace'], name: string, path: string): Promise<SkillFile> {
+        const query = new URLSearchParams({ namespace, name, path })
+        return (await this.request(`/api/skills/file?${query}`)).json() as Promise<SkillFile>
     }
 
     /** The editor's save: `SKILL.md` for a new skill, or the next revision of one, files beside it kept. */

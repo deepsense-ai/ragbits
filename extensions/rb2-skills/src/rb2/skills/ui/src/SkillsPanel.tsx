@@ -3,11 +3,12 @@
  * contributed skills, turned on one by one), Core (the company's core skills and the ones shipped
  * with this agent, on for everyone), Personal (the user's own) and Submissions (what the user sent
  * for review). For their own skills it writes, edits, imports and sends them for review; it marks a
- * skill with parts that will not run here (decision 6). Export and Delete live in the editor, or on
- * the row for a host without one.
+ * skill with parts that will not run here (decision 6). "Open" on a row shows the skill's page
+ * (`SkillPage`): its files, the on/off switch, Edit and Delete for the user's own. A host without
+ * `onLoadSkill` has no page: its rows keep the switch and the Details, Edit or Manage button.
  *
- * Every tab lists its skills in the same five slots of fixed width, so the columns line up when the
- * reader switches tabs: the skill, two slots of text, one button and the on/off switch.
+ * Every tab lists its skills in the same fixed slots, so the columns line up when the reader
+ * switches tabs: the skill, two slots of text and one button, and the switch for a host without pages.
  *
  * Nothing here executes anything. Writing and editing happen in the drawer the plugin opens
  * (`SkillEditor`); this component only asks for it through `onEdit`.
@@ -18,8 +19,10 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '@ragbits/agui-react'
-import { bundleFromPicked, DEFAULT_UI_TEXT, fileToBase64, suggestName, type CompanySkill, type SkillSummary, type SkillsListing, type SkillsUiText, type Submission } from './api'
+import { bundleFromPicked, DEFAULT_UI_TEXT, fileToBase64, isWebUrl, suggestName, type CompanySkill, type SkillDetail, type SkillFile, type SkillSummary, type SkillsListing, type SkillsUiText, type Submission } from './api'
 import { Chip, type EditorTarget } from './SkillEditor'
+import { CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, Switch, WithTip } from './controls'
+import { SkillPage, type SkillNamespace, type SkillPageTarget } from './SkillPage'
 import { byName, companyStatus, latestSync, personalStatus, relativeTime, STATUS_LABEL, type SkillStatus } from './status'
 
 export type SkillsTab = 'marketplace' | 'core' | 'personal' | 'submissions'
@@ -33,8 +36,9 @@ export interface SkillsPanelProps {
     onImportFiles: (name: string, entries: { path: string; content_base64: string }[]) => Promise<SkillSummary>
     /** Open the editor drawer: a new skill, one of the user's own, or a shipped one read-only. */
     onEdit?: (target: EditorTarget) => void
-    /** Export and Delete on personal rows, for a host without an editor (`onEdit`); the editor has them otherwise. */
+    /** @deprecated Export on personal rows of a host without `onLoadSkill` or `onEdit`; use `onExportSkill`. */
     onExport?: (skill: SkillSummary) => Promise<void>
+    /** Delete on a personal skill's page, or on its row for a host without `onLoadSkill` or `onEdit`; the editor has it too. */
     onDelete?: (skill: SkillSummary) => Promise<void>
     /** Whether the server can publish: without it Submissions shows a placeholder instead of its list. */
     publishing?: boolean
@@ -54,7 +58,18 @@ export interface SkillsPanelProps {
     onTabChange?: (tab: SkillsTab) => void
     /** The deployment's words (`features.skills.ui`): app name, owners, review noun. */
     ui?: SkillsUiText
+    /** The skill page shown instead of the tabs, for a host that puts its back link in its own title; the panel keeps its own without it. */
+    page?: SkillPageTarget | null
+    onPageChange?: (page: SkillPageTarget | null) => void
+    /** The skill page's text and files; without `onLoadSkill` there is no page. */
+    onLoadSkill?: (namespace: SkillNamespace, name: string) => Promise<SkillDetail>
+    onLoadFile?: (namespace: SkillNamespace, name: string, path: string) => Promise<SkillFile>
+    /** Download a skill as a zip, for the page's export rows. */
+    onExportSkill?: (namespace: SkillNamespace, name: string) => Promise<void>
 }
+
+/** The back link's words: "Marketplace", "Core"… */
+export const tabLabel = (tab: SkillsTab): string => TABS.find((entry) => entry.id === tab)?.label ?? tab
 
 const TABS: { id: SkillsTab; label: string }[] = [
     { id: 'marketplace', label: 'Marketplace' },
@@ -81,27 +96,6 @@ export function tabSubtitle(tab: SkillsTab, publishing: boolean, ui: SkillsUiTex
     const line = ui.subtitles[tab] ?? defaultSubtitle(tab, ui)
     if (tab === 'personal' && publishing) return `${line} To share one with ${ui.organization}, submit it from Submissions.`
     return line
-}
-
-const COMING_SOON = 'Coming soon'
-const coreLocked = (ui: SkillsUiText) => `Core skills are always on, so you cannot switch them off. The ${ui.core_owner} updates them.`
-const shippedLocked = (ui: SkillsUiText) => `Shipped skills come with ${ui.app_name} and are always on, so you cannot switch them off.`
-
-// The panel's inputs, selects and segmented groups need 3:1 contrast against the page
-// (WCAG 1.4.11); the shared `line` token is lighter than that, `ink-faint` is not.
-const CONTROL_BORDER = 'border-ink-faint'
-const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
-
-const NARROW = 'w-24'
-const ROW_BUTTON = 'w-[102px] bg-paper'
-
-/** Only http(s) pull request URLs become links: anything else from the server stays text. */
-function isWebUrl(url: string): boolean {
-    try {
-        return ['http:', 'https:'].includes(new URL(url).protocol)
-    } catch {
-        return false
-    }
 }
 
 const DOT: Record<SkillStatus, string> = {
@@ -132,108 +126,6 @@ function StatusBadge({ name, status, submission, reviewNoun }: { name: string; s
     )
 }
 
-/**
- * A button for something the panel cannot do here: shown, so the layout is final, and focusable,
- * so keyboard users reach the reason. `aria-disabled` instead of `disabled` keeps it in the tab order.
- */
-function Placeholder({
-    label,
-    reason = COMING_SOON,
-    ariaLabel,
-    width = NARROW,
-    variant = 'light',
-    size = 'sm',
-    testId,
-}: {
-    label: ReactNode
-    reason?: string
-    ariaLabel?: string
-    width?: string
-    variant?: string
-    size?: 'sm' | 'md'
-    testId?: string
-}) {
-    return (
-        <WithTip text={reason} testId={testId && `${testId}-reason`}>
-            {(describedBy) => (
-                <button
-                    type="button"
-                    aria-disabled="true"
-                    aria-label={ariaLabel}
-                    aria-describedby={describedBy}
-                    onClick={(event) => event.preventDefault()}
-                    className={`agui-button ${width} cursor-not-allowed opacity-50`}
-                    data-variant={variant}
-                    data-size={size === 'sm' ? 'sm' : undefined}
-                    data-testid={testId}
-                >
-                    {label}
-                </button>
-            )}
-        </WithTip>
-    )
-}
-
-/**
- * Text shown beside its element on hover and on keyboard focus, and read as the element's
- * description. It stays in the DOM, hidden by CSS, so `aria-describedby` always resolves.
- */
-function WithTip({
-    text,
-    testId,
-    align = 'right',
-    side = 'above',
-    children,
-}: {
-    text: string
-    testId?: string
-    align?: 'left' | 'right'
-    side?: 'above' | 'below'
-    children: (describedBy: string) => ReactNode
-}) {
-    const id = useId()
-    return (
-        <span className="group relative inline-flex">
-            {children(id)}
-            <span
-                id={id}
-                role="tooltip"
-                data-testid={testId}
-                className={`pointer-events-none invisible absolute ${side === 'below' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} ${align === 'left' ? 'left-0' : 'right-0'} z-10 w-max max-w-60 whitespace-pre-line rounded-md bg-ink px-2.5 py-1.5 text-xs font-normal text-paper opacity-0 shadow-lg transition-opacity group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100`}
-            >
-                {text}
-            </span>
-        </span>
-    )
-}
-
-/** The on/off switch of a row; `locked` keeps it where it is and says why in a tooltip. */
-function Switch({ name, on, busy, onChange, locked }: { name: string; on: boolean; busy?: boolean; onChange?: (on: boolean) => void; locked?: string }) {
-    const track = (describedBy?: string) => (
-        <button
-            type="button"
-            role="switch"
-            aria-checked={on}
-            aria-label={`Use ${name}`}
-            aria-disabled={locked ? true : undefined}
-            aria-describedby={describedBy}
-            disabled={!locked && busy}
-            onClick={locked ? undefined : () => onChange?.(!on)}
-            className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                on ? 'bg-accent' : 'bg-ink-faint'
-            } ${locked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer disabled:opacity-50'}`}
-            data-testid={`switch-${name}`}
-        >
-            <span aria-hidden="true" className={`size-4 rounded-full bg-paper shadow transition-transform ${on ? 'translate-x-4.5' : 'translate-x-0.5'}`} />
-        </button>
-    )
-    if (!locked) return track()
-    return (
-        <WithTip text={locked} testId={`switch-tip-${name}`}>
-            {(describedBy) => track(describedBy)}
-        </WithTip>
-    )
-}
 
 // The sync slot shows only what the API knows: "Not published" for a skill submitted for the
 // first time. A personal copy of a company skill shows nothing yet: the API records which
@@ -431,8 +323,18 @@ function NotRunChip({ skill }: { skill: SkillSummary }) {
     )
 }
 
-/** One row in the five fixed slots every tab shares; an empty slot keeps its width. */
+/** One row in the fixed slots every tab shares; an empty slot keeps its width. A `toggle` slot is only there for a host without pages. */
 function Row({ testId, tier, skill, a, b, button, toggle }: { testId: string; tier?: string; skill: ReactNode; a?: ReactNode; b?: ReactNode; button?: ReactNode; toggle?: ReactNode }) {
+    if (toggle === undefined) {
+        return (
+            <li className="grid grid-cols-[minmax(0,1fr)_160px_172px_102px] items-center gap-4 py-3" data-testid={testId} data-tier={tier}>
+                <div className="min-w-0">{skill}</div>
+                <div className="min-w-0 truncate text-ink-muted">{a}</div>
+                <div className="min-w-0 text-xs text-ink-faint">{b}</div>
+                <div className="flex justify-end">{button}</div>
+            </li>
+        )
+    }
     return (
         <li className="grid grid-cols-[minmax(0,1fr)_160px_172px_102px_64px] items-center gap-4 py-3" data-testid={testId} data-tier={tier}>
             <div className="min-w-0">{skill}</div>
@@ -457,10 +359,29 @@ function Updated({ name, at }: { name: string; at: string | null | undefined }) 
     return <span data-testid={`updated-${name}`}>Updated {relativeTime(at)}</span>
 }
 
-/** Details of a company skill: the server has no view of one yet. */
+/** Opens a skill's page. */
+function OpenButton({ namespace, name, onOpen }: { namespace: SkillNamespace; name: string; onOpen: () => void }) {
+    return (
+        <button
+            type="button"
+            onClick={onOpen}
+            className={`agui-button ${ROW_BUTTON}`}
+            data-variant="bordered"
+            aria-label={`Open ${name}`}
+            data-testid={`open-${name}`}
+            data-opens={pageKey({ namespace, name })}
+        >
+            Open
+        </button>
+    )
+}
+
+/** Details of a company skill, for a host without pages: the server has no view of one there. */
 function CompanyDetails({ skill }: { skill: CompanySkill }) {
     return <Placeholder label="Details" ariaLabel={`Details of ${skill.name}`} width={ROW_BUTTON} variant="bordered" size="md" testId={`details-${skill.name}`} />
 }
+
+const pageKey = (page: Pick<SkillPageTarget, 'namespace' | 'name'>) => `${page.namespace}/${page.name}`
 
 type OnOff = 'all' | 'on' | 'off'
 
@@ -613,9 +534,33 @@ export function SkillsPanel({
     tab: shownTab,
     onTabChange,
     ui = DEFAULT_UI_TEXT,
+    page: shownPage,
+    onPageChange,
+    onLoadSkill,
+    onLoadFile,
+    onExportSkill,
 }: SkillsPanelProps) {
     const [ownTab, setOwnTab] = useState<SkillsTab>('marketplace')
     const tab = shownTab ?? ownTab
+    const [ownPage, setOwnPage] = useState<SkillPageTarget | null>(null)
+    const page = shownPage !== undefined ? shownPage : ownPage
+    const openPage = (next: SkillPageTarget | null) => {
+        setOwnPage(next)
+        onPageChange?.(next)
+    }
+    // The page and the list replace each other, so focus would fall to the document: it goes to the
+    // page's title on opening, and back to the row's Open on returning, whoever closed the page.
+    const rootRef = useRef<HTMLDivElement>(null)
+    const shownKey = page && onLoadSkill ? pageKey(page) : null
+    const lastKey = useRef<string | null>(null)
+    useEffect(() => {
+        const before = lastKey.current
+        lastKey.current = shownKey
+        if (shownKey === before) return
+        const root = rootRef.current
+        if (shownKey) root?.querySelector<HTMLElement>('[data-page-title]')?.focus()
+        else if (before) Array.from(root?.querySelectorAll<HTMLElement>('[data-opens]') ?? []).find((button) => button.dataset.opens === before)?.focus()
+    }, [shownKey])
     const [personalFilters, setPersonalFilters] = useState<Filters>(NO_FILTERS)
     const [marketFilters, setMarketFilters] = useState<Filters>(NO_FILTERS)
     const [versionNotesFor, setVersionNotesFor] = useState<string | null>(null)
@@ -705,6 +650,8 @@ export function SkillsPanel({
         submissions: publishing ? submissions?.length : undefined,
     }
 
+    // A host written before the skill page passes no `onLoadSkill`: its rows keep their own actions and switch.
+    const openButton = onLoadSkill && ((namespace: SkillNamespace, name: string) => <OpenButton namespace={namespace} name={name} onOpen={() => openPage({ namespace, name, from: tab })} />)
     const setAdded = (target: CompanySkill, added: boolean) => void act(() => onSetAdded?.(target, added) ?? Promise.resolve())
     const publish = (name: string, notes: string) => act(() => onPublish?.(name, notes) ?? Promise.resolve())
     // Personal skills not in the marketplace and not waiting for a reviewer or merged; changes requested
@@ -833,8 +780,8 @@ export function SkillsPanel({
                         skill={<SkillCell title={`/${skill.name}`} description={skill.description} />}
                         a={ui.core_owner}
                         b={<Updated name={skill.name} at={skill.synced_at} />}
-                        button={<CompanyDetails skill={skill} />}
-                        toggle={<Switch name={skill.name} on locked={coreLocked(ui)} />}
+                        button={openButton ? openButton('company', skill.name) : <CompanyDetails skill={skill} />}
+                        toggle={openButton ? undefined : <Switch name={skill.name} on locked={coreLocked(ui)} />}
                     />
                 ),
             })),
@@ -847,7 +794,9 @@ export function SkillsPanel({
                         skill={<SkillCell title={`/${skill.menu_name}`} description={skill.description} badges={<NotRunChip skill={skill} />} />}
                         a={ui.shipped_owner}
                         button={
-                            onEdit ? (
+                            openButton ? (
+                                openButton('shipped', skill.name)
+                            ) : onEdit ? (
                                 <button type="button" onClick={() => onEdit({ kind: 'view', skill })} className={`agui-button ${ROW_BUTTON}`} data-variant="bordered" aria-label={`Details of ${skill.name}`}>
                                     Details
                                 </button>
@@ -855,7 +804,7 @@ export function SkillsPanel({
                                 <Placeholder label="Details" ariaLabel={`Details of ${skill.name}`} width={ROW_BUTTON} variant="bordered" size="md" testId={`details-${skill.name}`} />
                             )
                         }
-                        toggle={<Switch name={skill.name} on locked={shippedLocked(ui)} />}
+                        toggle={openButton ? undefined : <Switch name={skill.name} on locked={shippedLocked(ui)} />}
                     />
                 ),
             })),
@@ -888,8 +837,8 @@ export function SkillsPanel({
                                 skill={<SkillCell title={`/${skill.name}`} description={skill.description} />}
                                 a={<span data-testid={`owner-${skill.name}`}>{skill.mine ? 'You' : (skill.author.display_name ?? skill.author.id)}</span>}
                                 b={skill.mine ? <SyncSlot name={skill.name} /> : <Updated name={skill.name} at={skill.synced_at} />}
-                                button={<CompanyDetails skill={skill} />}
-                                toggle={<Switch name={skill.name} on={skill.added} busy={busy} onChange={(on) => setAdded(skill, on)} />}
+                                button={openButton ? openButton('company', skill.name) : <CompanyDetails skill={skill} />}
+                                toggle={openButton ? undefined : <Switch name={skill.name} on={skill.added} busy={busy} onChange={(on) => setAdded(skill, on)} />}
                             />
                         ))}
                     </Rows>
@@ -951,7 +900,7 @@ export function SkillsPanel({
                                 skill={
                                     <>
                                         <SkillCell title={`/${skill.menu_name}`} description={skill.description} badges={<NotRunChip skill={skill} />} />
-                                        {deleteFor === skill.name && onDelete && (
+                                        {!openButton && deleteFor === skill.name && onDelete && (
                                             <span className="mt-2 inline-flex items-center gap-1.5">
                                                 <button
                                                     type="button"
@@ -974,7 +923,9 @@ export function SkillsPanel({
                                 }
                                 b={isCopy(skill) ? <SyncSlot name={skill.name} /> : <Updated name={skill.name} at={skill.updated_at} />}
                                 button={
-                                    onEdit ? (
+                                    openButton ? (
+                                        openButton('personal', skill.name)
+                                    ) : onEdit ? (
                                         <button type="button" onClick={() => onEdit({ kind: 'edit', skill })} disabled={busy} className={`agui-button ${ROW_BUTTON}`} data-variant="bordered" aria-label={`Edit ${skill.name}`} data-testid={`edit-${skill.name}`}>
                                             Edit
                                         </button>
@@ -997,7 +948,7 @@ export function SkillsPanel({
                                     )
                                 }
                                 // Personal skills are always on; the switch is locked until the API can switch them off.
-                                toggle={<Switch name={skill.name} on locked="Switching personal skills off is coming soon." />}
+                                toggle={openButton ? undefined : <Switch name={skill.name} on locked="Switching personal skills off is coming soon." />}
                             />
                         ))}
                     </Rows>
@@ -1076,8 +1027,44 @@ export function SkillsPanel({
         )
     }
 
+    if (page && onLoadSkill) {
+        const back = () => openPage(null)
+        return (
+            <div ref={rootRef} className="space-y-4 text-sm">
+                {shownPage === undefined && (
+                    <button type="button" onClick={back} aria-label={`Back to ${tabLabel(page.from)}`} className={`text-sm font-medium text-accent hover:underline ${FOCUS_RING}`} data-testid="skill-page-back">
+                        <span aria-hidden="true">←</span> {tabLabel(page.from)}
+                    </button>
+                )}
+                {alert}
+                <SkillPage
+                    key={pageKey(page)}
+                    target={page}
+                    company={page.namespace === 'company' ? (company?.find((entry) => entry.name === page.name) ?? null) : null}
+                    summary={listing?.skills.find((entry) => entry.namespace === page.namespace && entry.name === page.name) ?? null}
+                    personalNames={personal.map((entry) => entry.name)}
+                    ui={ui}
+                    busy={busy}
+                    load={onLoadSkill}
+                    loadFile={onLoadFile}
+                    onSetAdded={setAdded}
+                    onEdit={onEdit}
+                    onDelete={
+                        onDelete &&
+                        (async (target) => {
+                            const gone = await act(() => onDelete(target))
+                            if (gone) back()
+                            return gone
+                        })
+                    }
+                    onExport={onExportSkill && ((namespace, name) => void act(() => onExportSkill(namespace, name)))}
+                />
+            </div>
+        )
+    }
+
     return (
-        <div className="space-y-4 text-sm">
+        <div ref={rootRef} className="space-y-4 text-sm">
             {header}
             {alert}
             <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="space-y-3">

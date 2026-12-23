@@ -15,7 +15,8 @@ import { ShellSurface, WorkspaceItem, WorkspacePortal, type ChatPlugin, type Cha
 import { parseSkillsConfig, SkillsClient, type CompanySkill, type SkillSummary, type SkillsListing } from './api'
 import { SkillEditor, type EditorTarget, type SkillEditorState } from './SkillEditor'
 import { SkillPicker, slashCommandsOf } from './SkillPicker'
-import { SkillsPanel, tabSubtitle, type SkillsTab } from './SkillsPanel'
+import { type SkillNamespace, type SkillPageTarget } from './SkillPage'
+import { SkillsPanel, tabLabel, tabSubtitle, type SkillsTab } from './SkillsPanel'
 
 function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const config = useMemo(() => parseSkillsConfig(ctx.featureConfig), [ctx.featureConfig])
@@ -28,6 +29,7 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const [busy, setBusy] = useState(false)
     const [open, setOpen] = useState(false)
     const [tab, setTab] = useState<SkillsTab>('marketplace')
+    const [page, setPage] = useState<SkillPageTarget | null>(null)
     const [editing, setEditing] = useState<EditorTarget | null>(null)
     const [draft, setDraft] = useState<SkillEditorState>({ name: '', text: '', saveable: false })
     const [saveError, setSaveError] = useState<string | null>(null)
@@ -90,18 +92,19 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         [reload]
     )
 
-    const exportSkill = useCallback(
-        async (skill: SkillSummary) => {
-            const blob = await client.exportZip(skill.name)
+    const download = useCallback(
+        async (namespace: SkillNamespace, name: string) => {
+            const blob = await client.exportZip(namespace === 'company' ? `company/${name}` : name)
             const url = URL.createObjectURL(blob)
             const anchor = document.createElement('a')
             anchor.href = url
-            anchor.download = `${skill.name}.zip`
+            anchor.download = `${name}.zip`
             anchor.click()
             URL.revokeObjectURL(url)
         },
         [client]
     )
+    const exportSkill = useCallback((skill: SkillSummary) => download(skill.namespace, skill.name), [download])
 
     const editCompany = useCallback(
         async (skill: CompanySkill) => {
@@ -117,6 +120,8 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         setEditing(target)
     }, [])
     const loadSkill = useCallback((skill: SkillSummary) => client.get(skill.name, skill.namespace), [client])
+    const loadPage = useCallback((namespace: SkillNamespace, name: string) => client.get(name, namespace), [client])
+    const loadFile = useCallback((namespace: SkillNamespace, name: string, path: string) => client.getFile(namespace, name, path), [client])
     // The editor's Export and Delete say why they failed in its own alert; a deleted skill closes it.
     const exportFromEditor = useCallback(
         async (skill: SkillSummary) => {
@@ -169,6 +174,7 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     testId="skills-workspace-item"
                     onPress={() => {
                         setTab('marketplace')
+                        setPage(null)
                         setOpen(true)
                     }}
                 />
@@ -192,8 +198,22 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                 size="wide"
                 open={open}
                 onClose={() => setOpen(false)}
-                title="Skills"
-                subtitle={tabSubtitle(tab, config.publishing, config.ui)}
+                title={
+                    page ? (
+                        <button
+                            type="button"
+                            onClick={() => setPage(null)}
+                            aria-label={`Back to ${tabLabel(page.from)}`}
+                            className="text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            data-testid="skill-page-back"
+                        >
+                            <span aria-hidden="true">←</span> {tabLabel(page.from)}
+                        </button>
+                    ) : (
+                        'Skills'
+                    )
+                }
+                subtitle={page ? undefined : tabSubtitle(tab, config.publishing, config.ui)}
                 dismissable={!busy}
                 testId="skills-panel"
             >
@@ -214,6 +234,12 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     tab={tab}
                     onTabChange={setTab}
                     ui={config.ui}
+                    page={page}
+                    onPageChange={setPage}
+                    onLoadSkill={loadPage}
+                    onLoadFile={loadFile}
+                    onExportSkill={download}
+                    onDelete={(skill) => guarded(() => client.remove(skill.name))}
                 />
             </ShellSurface>
             {/* The editor is a drawer over the panel: the list stays in view, Esc closes the drawer alone. */}
@@ -263,11 +289,13 @@ export default plugin
 
 export { SkillPicker, invocationText, slashCommandsOf } from './SkillPicker'
 export type { SkillPickerProps } from './SkillPicker'
-export { SkillsPanel, tabSubtitle } from './SkillsPanel'
+export { SkillsPanel, tabLabel, tabSubtitle } from './SkillsPanel'
+export { SkillPage } from './SkillPage'
+export type { SkillNamespace, SkillPageProps, SkillPageTarget } from './SkillPage'
 export type { SkillsPanelProps, SkillsTab } from './SkillsPanel'
 export { SkillEditor } from './SkillEditor'
 export type { EditorTarget, SkillEditorProps, SkillEditorState } from './SkillEditor'
 export { readSkillMd, writeSkillMd } from './frontmatter'
 export type { InvocationMode, SkillDocument, SkillFields } from './frontmatter'
-export { bundleFromPicked, composeSkillMd, DEFAULT_UI_TEXT, parseSkillsConfig, skillTemplate, SkillsClient, suggestName } from './api'
-export type { PickerPlacement, SkillsUiText, SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api'
+export { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, parseSkillsConfig, skillTemplate, SkillsClient, suggestName } from './api'
+export type { CompanySkill, PickerPlacement, SkillClientRow, SkillFile, SkillsUiText, SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api'

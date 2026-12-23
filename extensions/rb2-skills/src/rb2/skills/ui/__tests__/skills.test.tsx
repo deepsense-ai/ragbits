@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatStore } from '@ragbits/agui'
 import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
-import { bundleFromPicked, composeSkillMd, DEFAULT_UI_TEXT, parseSkillsConfig, skillTemplate, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type Submission } from '../src/api'
+import { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, parseSkillsConfig, parseUiText, skillTemplate, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type Submission } from '../src/api'
 import plugin from '../src/index'
 import { SkillEditor, type SkillEditorState } from '../src/SkillEditor'
 import { invocationText, SkillPicker } from '../src/SkillPicker'
@@ -52,6 +52,41 @@ describe('parseSkillsConfig', () => {
             ui: { app_name: 'Northwind', core_owner: 'dOS team', shipped_owner: 42, organization: '  ', review_noun: 'pull request', subtitles: { core: 'Ours.', personal: 7, other: 'x' } },
         })?.ui
         expect(ui).toEqual({ ...DEFAULT_UI_TEXT, app_name: 'Northwind', core_owner: 'dOS team', review_noun: 'pull request', subtitles: { core: 'Ours.' } })
+    })
+})
+
+describe('declared client rows', () => {
+    it('reads the source label and keeps only well-formed rows, every namespace when none is named', () => {
+        const ui = parseSkillsConfig({
+            personal: true,
+            ui: {
+                source_label: 'GitHub',
+                clients: [
+                    { label: 'Chat', text: 'Switch it on.', action: 'link', url: 'https://chat.test/settings' },
+                    { label: 'Bad link', action: 'link', url: 'javascript:alert(1)' },
+                    { label: 'Agent', text: 'Install it.', action: 'command', command: '/plugin install {name}@{marketplace}', marketplaces: { core: 'acme-core', x: 3 }, namespaces: ['company', 'nope'] },
+                    { label: 'Agent', action: 'export', namespaces: ['personal'] },
+                    { label: 'Other', action: 'soon' },
+                    { label: '', action: 'soon' },
+                    { label: 'Run', action: 'run' },
+                    'Claude',
+                ],
+            },
+        })?.ui
+        expect(ui?.source_label).toBe('GitHub')
+        expect(ui?.clients).toEqual([
+            { label: 'Chat', text: 'Switch it on.', action: 'link', url: 'https://chat.test/settings', namespaces: ['company', 'shipped', 'personal'] },
+            { label: 'Agent', text: 'Install it.', action: 'command', command: '/plugin install {name}@{marketplace}', marketplaces: { core: 'acme-core' }, namespaces: ['company'] },
+            { label: 'Agent', text: '', action: 'export', namespaces: ['personal'] },
+            { label: 'Other', text: '', action: 'soon', namespaces: ['company', 'shipped', 'personal'] },
+        ])
+        expect(parseSkillsConfig({ personal: true, ui: { clients: 'x' } })?.ui.clients).toEqual([])
+    })
+    it('fills a command template per tier and drops it for a tier without a marketplace', () => {
+        const row = { label: 'Agent', text: '', namespaces: ['company' as const], action: 'command' as const, command: '/plugin install {name}@{marketplace} # {tier}', marketplaces: { core: 'acme-core' } }
+        expect(clientCommand(row, 'review', 'core')).toBe('/plugin install review@acme-core # core')
+        expect(clientCommand(row, 'review', 'contrib')).toBeNull()
+        expect(clientCommand({ ...row, command: 'get {name}' }, 'review', 'contrib')).toBe('get review')
     })
 })
 
@@ -105,7 +140,8 @@ const limits = { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files:
 const submission = (over: Partial<Submission>): Submission => ({ state: 'open', url: 'https://github.test/pull/7', number: 7, kind: 'publish', notes: '', ...over })
 const company = (over: Partial<CompanySkill>): CompanySkill => ({
     name: 'refund', description: 'When money is owed.', tier: 'contrib', version: 3, added: false, mine: false, draft: false, submission: null,
-    status: 'published', commit: 'c1', synced_at: null, author: { id: null, display_name: null }, tags: null, counts: null, ...over,
+    status: 'published', commit: 'c1', synced_at: null, author: { id: null, display_name: null }, tags: null, counts: null,
+    mode: 'both', argument_hint: null, unavailable: [], files: [], metadata: {}, source_url: null, ...over,
 })
 type PanelProps = React.ComponentProps<typeof SkillsPanel>
 const baseProps = (): PanelProps => ({
@@ -278,18 +314,19 @@ describe('SkillsPanel tabs', () => {
         expect(screen.getByRole('alert')).toHaveTextContent('boom')
     })
 
-    it('puts every row in the same five slots, with no visible column headers', () => {
-        panel({ listing: { format: 'f', limits, skills: [skill({})] }, company: [company({ name: 'audit' }), company({ name: 'house', tier: 'core' })] })
+    it('puts every row in the same four slots on a host with pages, with no visible column headers', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({})] }, company: [company({ name: 'audit' }), company({ name: 'house', tier: 'core' })], onLoadSkill: vi.fn() })
         const slots = (testId: string) => {
             const row = screen.getByTestId(testId)
-            expect(row.className).toContain('grid-cols-[minmax(0,1fr)_160px_172px_102px_64px]')
+            expect(row.className).toContain('grid-cols-[minmax(0,1fr)_160px_172px_102px]')
             return row.children.length
         }
-        expect(slots('company-skill-audit')).toBe(5)
+        expect(slots('company-skill-audit')).toBe(4)
         openTab('Core')
-        expect(slots('company-skill-house')).toBe(5)
+        expect(slots('company-skill-house')).toBe(4)
         openTab('Personal')
-        expect(slots('skill-personal-refund')).toBe(5)
+        expect(slots('skill-personal-refund')).toBe(4)
+        expect(screen.queryByRole('switch')).toBeNull()
         expect(screen.queryByRole('columnheader')).toBeNull()
         expect(screen.queryByText(/never run/)).toBeNull()
     })
@@ -328,8 +365,6 @@ describe('SkillsPanel words from the config', () => {
         openTab('Core')
         expect(screen.getByTestId('company-skill-house')).toHaveTextContent('dOS team')
         expect(screen.getByTestId('skill-shipped-brief')).toHaveTextContent('Northwind team')
-        expect(screen.getByRole('switch', { name: 'Use house' })).toHaveAccessibleDescription('Core skills are always on, so you cannot switch them off. The dOS team updates them.')
-        expect(screen.getByRole('switch', { name: 'Use brief' })).toHaveAccessibleDescription('Shipped skills come with Northwind and are always on, so you cannot switch them off.')
     })
 
     it('uses the review noun for the review link and its Manage entry', () => {
@@ -355,27 +390,30 @@ describe('SkillsPanel words from the config', () => {
 })
 
 describe('SkillsPanel marketplace', () => {
-    it('switches a skill on and off through onSetAdded, with no status badge', async () => {
+    const withPage = { onLoadSkill: vi.fn().mockResolvedValue({ ...skill({ namespace: 'company' }), body: 'Body.', skill_md: 'Body.', frontmatter: {} }) }
+    it('switches a skill on and off on its page through onSetAdded, with no switch or status badge on the row', async () => {
         const onSetAdded = vi.fn().mockResolvedValue(undefined)
-        const { rerender } = panel({ company: [company({})], onSetAdded })
+        const { rerender } = panel({ company: [company({})], onSetAdded, ...withPage })
+        expect(within(screen.getByTestId('company-skill-refund')).queryByRole('switch')).toBeNull()
+        expect(screen.queryByTestId('status-refund')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Open refund' }))
         const off = screen.getByRole('switch', { name: 'Use refund' })
         expect(off).toHaveAttribute('aria-checked', 'false')
         expect(off).not.toHaveAttribute('aria-disabled')
         expect(off.className).toContain('bg-ink-faint')
-        expect(off).toHaveTextContent('')
         fireEvent.click(off)
         await waitFor(() => expect(onSetAdded).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' }), true))
-        rerender({ company: [company({ added: true })], onSetAdded })
+        rerender({ company: [company({ added: true })], onSetAdded, ...withPage })
         const on = screen.getByRole('switch', { name: 'Use refund' })
         expect(on).toHaveAttribute('aria-checked', 'true')
         expect(on.className).toContain('bg-accent')
         fireEvent.click(on)
         await waitFor(() => expect(onSetAdded).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'refund' }), false))
-        expect(screen.queryByTestId('status-refund')).toBeNull()
     })
 
-    it('says why in the panel when switching fails', async () => {
-        panel({ company: [company({})], onSetAdded: vi.fn().mockRejectedValue(new Error('skill not found')) })
+    it('says why on the page when switching fails', async () => {
+        panel({ company: [company({})], onSetAdded: vi.fn().mockRejectedValue(new Error('skill not found')), ...withPage })
+        fireEvent.click(screen.getByRole('button', { name: 'Open refund' }))
         fireEvent.click(screen.getByRole('switch', { name: 'Use refund' }))
         expect(await screen.findByRole('alert')).toHaveTextContent('skill not found')
     })
@@ -403,16 +441,15 @@ describe('SkillsPanel marketplace', () => {
         }
     })
 
-    it('gives every row a Details placeholder and no publish or manage action', () => {
-        panel({ company: [company({ name: 'theirs' }), company({ name: 'mine', mine: true, status: 'in_review', submission: submission({}) })], publishing: true })
-        const details = screen.getByRole('button', { name: 'Details of theirs' })
-        expectComingSoon(details)
-        expect(details.className).toContain('w-[102px]')
-        expect(details).toHaveAttribute('data-variant', 'bordered')
-        expect(details).not.toHaveAttribute('data-size')
-        expectComingSoon(screen.getByRole('button', { name: 'Details of mine' }))
+    it('gives every row an Open button and no publish or manage action', () => {
+        panel({ company: [company({ name: 'theirs' }), company({ name: 'mine', mine: true, status: 'in_review', submission: submission({}) })], publishing: true, ...withPage })
+        const open = screen.getByRole('button', { name: 'Open theirs' })
+        expect(open.className).toContain('w-[102px]')
+        expect(open).toHaveAttribute('data-variant', 'bordered')
+        expect(open).not.toHaveAttribute('aria-disabled')
+        expect(screen.getByRole('button', { name: 'Open mine' })).toBeInTheDocument()
         expect(screen.queryByTestId('manage-mine')).toBeNull()
-        expect(screen.queryByRole('button', { name: /Publish|Submit/ })).toBeNull()
+        expect(screen.queryByRole('button', { name: /Publish|Submit|Details/ })).toBeNull()
     })
 
     it('filters by search, on or off, and owner', () => {
@@ -440,7 +477,8 @@ describe('SkillsPanel marketplace', () => {
 })
 
 describe('SkillsPanel core', () => {
-    it('lists the owner, when it was updated and a Details placeholder, with no search', () => {
+    const withPage = { onLoadSkill: vi.fn().mockResolvedValue({ ...skill({ namespace: 'company' }), body: 'Body.', skill_md: 'Body.', frontmatter: {} }) }
+    it('lists the owner, when it was updated and a Details placeholder without a page, with no search', () => {
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(Date.parse('2026-12-15T12:00:00Z'))
         try {
@@ -458,10 +496,12 @@ describe('SkillsPanel core', () => {
         }
     })
 
-    it('shows the switch on and locked, and says why on hover and focus', () => {
+    it('shows the switch on its page on and locked, and says why on hover and focus', () => {
         const onSetAdded = vi.fn()
-        panel({ company: [company({ name: 'house', tier: 'core', added: false })], onSetAdded })
+        panel({ company: [company({ name: 'house', tier: 'core', added: false })], onSetAdded, ...withPage })
         openTab('Core')
+        expect(screen.queryByRole('switch')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Open house' }))
         const toggle = screen.getByRole('switch', { name: 'Use house' })
         expect(toggle).toHaveAttribute('aria-checked', 'true')
         expect(toggle).toHaveAttribute('aria-disabled', 'true')
@@ -477,9 +517,11 @@ describe('SkillsPanel core', () => {
         expect(toggle).toHaveAttribute('aria-checked', 'true')
     })
 
-    it('lists the skills shipped with this agent among the core ones, by name, with a working Details', () => {
+    it('lists the skills shipped with this agent among the core ones, by name, each opening its page', () => {
         const onEdit = vi.fn()
+        const { onLoadSkill } = withPage
         panel({
+            onLoadSkill,
             listing: { format: 'f', limits, skills: [skill({}), skill({ namespace: 'shipped', name: 'brief', menu_name: 'brief', mode: 'agent', updated_at: '2026-12-14T12:00:00Z' })] },
             company: [company({ name: 'house', tier: 'core', added: true }), company({ name: 'access', tier: 'core', added: true })],
             onEdit,
@@ -491,11 +533,13 @@ describe('SkillsPanel core', () => {
         expect(names).toEqual(['company-skill-access', 'skill-shipped-brief', 'company-skill-house'])
         expect(screen.getByTestId('skill-shipped-brief')).toHaveTextContent('App team')
         expect(screen.queryByTestId('updated-brief')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Open brief' }))
+        expect(onLoadSkill).toHaveBeenLastCalledWith('shipped', 'brief')
+        expect(screen.getByTestId('skill-page')).toHaveAttribute('data-namespace', 'shipped')
         expect(screen.getByRole('switch', { name: 'Use brief' })).toHaveAttribute('aria-disabled', 'true')
         expect(screen.getByRole('switch', { name: 'Use brief' })).toHaveAccessibleDescription('Shipped skills come with this app and are always on, so you cannot switch them off.')
         expect(screen.getByTestId('switch-tip-brief')).not.toHaveTextContent('Core team')
-        fireEvent.click(screen.getByRole('button', { name: 'Details of brief' }))
-        expect(onEdit).toHaveBeenLastCalledWith({ kind: 'view', skill: expect.objectContaining({ name: 'brief' }) })
+        expect(onEdit).not.toHaveBeenCalled()
     })
 
     it('shows the shipped skills before the company list arrives, and when it never does', () => {
@@ -513,9 +557,11 @@ describe('SkillsPanel core', () => {
 })
 
 describe('SkillsPanel personal', () => {
-    it('marks a skill with parts that will not run, and opens the editor from Edit and New', () => {
+    const withPage = { onLoadSkill: vi.fn().mockResolvedValue({ ...skill({ namespace: 'company' }), body: 'Body.', skill_md: 'Body.', frontmatter: {} }) }
+    it('marks a skill with parts that will not run, opens its page from Open, and the editor from Edit and New', () => {
         const onEdit = vi.fn()
         panel({
+            ...withPage,
             listing: {
                 format: 'f',
                 limits,
@@ -532,12 +578,14 @@ describe('SkillsPanel personal', () => {
         expect(chip).toHaveAccessibleDescription('Not run here: frontmatter hooks (PreToolUse) are not registered')
         expect(screen.getByTestId('not-run-tip-refund')).toHaveAttribute('role', 'tooltip')
         expect(screen.queryByTestId('skill-shipped-house')).toBeNull()
-        const edit = screen.getByRole('button', { name: 'Edit refund' })
-        expect(edit.className).toContain('w-[102px]')
-        fireEvent.click(edit)
-        expect(onEdit).toHaveBeenLastCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'refund' }) })
+        expect(screen.queryByRole('button', { name: 'Edit refund' })).toBeNull()
         fireEvent.click(screen.getByRole('button', { name: 'New' }))
         expect(onEdit).toHaveBeenLastCalledWith({ kind: 'new' })
+        const open = screen.getByRole('button', { name: 'Open refund' })
+        expect(open.className).toContain('w-[102px]')
+        fireEvent.click(open)
+        fireEvent.click(screen.getByRole('button', { name: 'Edit refund' }))
+        expect(onEdit).toHaveBeenLastCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'refund' }) })
         expect(screen.queryByRole('button', { name: /New skill/ })).toBeNull()
     })
 
@@ -568,9 +616,11 @@ describe('SkillsPanel personal', () => {
         }
     })
 
-    it('shows the switch on and locked until personal skills can be switched off', () => {
-        panel({ listing: { format: 'f', limits, skills: [skill({})] } })
+    it('shows the switch on its page, on and locked until personal skills can be switched off', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({})] }, ...withPage })
         openTab('Personal')
+        expect(screen.queryByRole('switch')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Open refund' }))
         const toggle = screen.getByRole('switch', { name: 'Use refund' })
         expect(toggle).toHaveAttribute('aria-checked', 'true')
         expect(toggle).toHaveAttribute('aria-disabled', 'true')
@@ -856,13 +906,71 @@ describe('SkillsPanel import', () => {
         expect(trigger).toHaveFocus()
     })
 
-    it('offers Export and Delete on the row when the host has export and delete but no editor', async () => {
+
+    it('New and Edit are placeholders when the host has no editor and no page', () => {
+        panel({ onEdit: undefined, listing: { format: 'f', limits, skills: [skill({})] } })
+        openTab('Personal')
+        expectComingSoon(screen.getByRole('button', { name: 'New' }))
+        expectComingSoon(screen.getByRole('button', { name: 'Edit refund' }))
+    })
+})
+
+describe('SkillsPanel on a host without pages', () => {
+    // A host written before the skill page: base props only, no `onLoadSkill`.
+    const listingOf = { format: 'f', limits, skills: [skill({}), skill({ namespace: 'shipped', name: 'brief', menu_name: 'brief' })] }
+
+    it('puts every row in five slots, the last one the switch', () => {
+        panel({ listing: listingOf, company: [company({ name: 'audit' }), company({ name: 'house', tier: 'core' })] })
+        const slots = (testId: string) => {
+            const row = screen.getByTestId(testId)
+            expect(row.className).toContain('grid-cols-[minmax(0,1fr)_160px_172px_102px_64px]')
+            return row.children.length
+        }
+        expect(slots('company-skill-audit')).toBe(5)
+        openTab('Core')
+        expect(slots('company-skill-house')).toBe(5)
+        expect(slots('skill-shipped-brief')).toBe(5)
+        openTab('Personal')
+        expect(slots('skill-personal-refund')).toBe(5)
+        expect(screen.queryByRole('button', { name: /^Open / })).toBeNull()
+    })
+
+    it('switches a marketplace skill on and off from its row', async () => {
+        const onSetAdded = vi.fn().mockResolvedValue(undefined)
+        panel({ company: [company({ name: 'audit' }), company({ name: 'cite', added: true })], onSetAdded })
+        expectComingSoon(screen.getByRole('button', { name: 'Details of audit' }))
+        fireEvent.click(screen.getByTestId('switch-audit'))
+        await waitFor(() => expect(onSetAdded).toHaveBeenCalledWith(expect.objectContaining({ name: 'audit' }), true))
+        fireEvent.click(screen.getByTestId('switch-cite'))
+        await waitFor(() => expect(onSetAdded).toHaveBeenCalledWith(expect.objectContaining({ name: 'cite' }), false))
+    })
+
+    it('shows core and shipped rows locked on, and opens a shipped skill read-only in the editor', () => {
+        const onEdit = vi.fn()
+        panel({ listing: listingOf, company: [company({ name: 'house', tier: 'core' })], onEdit })
+        openTab('Core')
+        expect(screen.getByTestId('switch-house')).toHaveAttribute('aria-disabled', 'true')
+        expect(screen.getByTestId('switch-tip-house')).toHaveTextContent('Core skills are always on')
+        expect(screen.getByTestId('switch-brief')).toHaveAttribute('aria-disabled', 'true')
+        fireEvent.click(screen.getByRole('button', { name: 'Details of brief' }))
+        expect(onEdit).toHaveBeenCalledWith({ kind: 'view', skill: expect.objectContaining({ name: 'brief' }) })
+    })
+
+    it('edits a personal skill from its row when the host has an editor', () => {
+        const onEdit = vi.fn()
+        panel({ listing: listingOf, onEdit })
+        openTab('Personal')
+        expect(screen.getByTestId('switch-refund')).toHaveAttribute('aria-disabled', 'true')
+        fireEvent.click(screen.getByTestId('edit-refund'))
+        expect(onEdit).toHaveBeenCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'refund' }) })
+    })
+
+    it('offers Export and Delete in the row\'s Manage menu when the host has no editor', async () => {
         const onExport = vi.fn().mockResolvedValue(undefined)
         const onDelete = vi.fn().mockResolvedValue(undefined)
-        const { rerender } = panel({ onEdit: undefined, onExport, onDelete, listing: { format: 'f', limits, skills: [skill({})] } })
+        panel({ onEdit: undefined, onExport, onDelete, listing: listingOf })
         openTab('Personal')
         expect(screen.queryByRole('button', { name: 'Edit refund' })).toBeNull()
-        expect(screen.getByTestId('manage-refund').className).toContain('w-[102px]')
         expect(menuItems('refund')).toEqual(['Export', 'Delete'])
         fireEvent.click(screen.getByRole('menuitem', { name: 'Export' }))
         await waitFor(() => expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
@@ -876,17 +984,6 @@ describe('SkillsPanel import', () => {
         fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
         fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
         await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
-
-        rerender({ onEdit: vi.fn(), onExport, onDelete, listing: { format: 'f', limits, skills: [skill({})] }, tab: 'personal' })
-        expect(screen.getByRole('button', { name: 'Edit refund' })).toBeInTheDocument()
-        expect(screen.queryByTestId('manage-refund')).toBeNull()
-    })
-
-    it('New and Edit are placeholders when the host has no editor', () => {
-        panel({ onEdit: undefined, listing: { format: 'f', limits, skills: [skill({})] } })
-        openTab('Personal')
-        expectComingSoon(screen.getByRole('button', { name: 'New' }))
-        expectComingSoon(screen.getByRole('button', { name: 'Edit refund' }))
     })
 })
 
@@ -1008,7 +1105,6 @@ describe('SkillsPanel tab row and toolbar', () => {
         expect(screen.getByText('Owner:')).toBeVisible()
         expect(screen.getByLabelText('Owner:').className).toContain('border-ink-faint')
         expect(screen.getByRole('group', { name: 'Show' }).className).toContain('border-ink-faint')
-        expect(screen.getByRole('switch', { name: 'Use refund' }).className).toContain('bg-ink-faint')
     })
 })
 
@@ -1021,6 +1117,522 @@ describe('SkillsPanel empty state', () => {
         expect(screen.getByTestId('personal-limit')).toHaveTextContent('0 of 10 personal skills')
         fireEvent.click(screen.getByRole('button', { name: 'New' }))
         expect(onEdit).toHaveBeenCalledWith({ kind: 'new' })
+    })
+})
+
+describe('SkillPage', () => {
+    const detailOf = (over: Partial<SkillDetail> = {}): SkillDetail => ({
+        ...skill({ namespace: 'company', files: [] }),
+        body: 'Read the diff.',
+        skill_md: '---\ndescription: Reviews.\n---\n\nRead the diff.\n',
+        frontmatter: {},
+        ...over,
+    })
+    const clients = parseUiText({
+        app_name: 'Acme',
+        source_label: 'GitHub',
+        clients: [
+            { label: 'Chat', text: 'Switch it on in its settings.', action: 'link', url: 'https://chat.test/settings', namespaces: ['company'] },
+            { label: 'Agent', text: 'Run once to install it:', action: 'command', command: '/plugin install {name}@{marketplace}', marketplaces: { contrib: 'acme-skills' }, namespaces: ['company', 'shipped'] },
+            { label: 'Chat', text: 'Upload it in its settings.', action: 'export', namespaces: ['personal'] },
+            { label: 'Other', action: 'soon' },
+        ],
+    })
+    const onPage = (props: Partial<PanelProps>, detail: SkillDetail = detailOf()) => {
+        const onLoadSkill = vi.fn().mockResolvedValue(detail)
+        const view = panel({ onLoadSkill, ui: clients, ...props })
+        return { ...view, onLoadSkill }
+    }
+
+    it('shows a marketplace skill that is off: header, SKILL.md first, the other files A to Z, About and Popularity', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(Date.parse('2026-12-15T12:00:00Z'))
+        try {
+            const files = [
+                { path: 'scripts/z.md', content_type: 'text/markdown', size: 3 },
+                { path: 'examples.md', content_type: 'text/markdown', size: 3 },
+                { path: 'logo.png', content_type: 'image/png', size: 2048 },
+            ]
+            const { onLoadSkill } = onPage(
+                {
+                    company: [company({ name: 'review', description: 'Reviews a pull request.', author: { id: 'u-1', display_name: 'Ada' }, synced_at: '2026-12-14T12:00:00Z', files })],
+                    page: { namespace: 'company', name: 'review', from: 'marketplace' },
+                },
+                detailOf({ name: 'review', files })
+            )
+            expect(onLoadSkill).toHaveBeenCalledWith('company', 'review')
+            expect(screen.queryByRole('tablist')).toBeNull()
+            expect(screen.getByRole('heading', { name: 'review' })).toBeInTheDocument()
+            expect(screen.getByText('Reviews a pull request.')).toBeInTheDocument()
+            const skillMd = await screen.findByTestId('file-text-SKILL.md')
+            expect(skillMd).toHaveTextContent('Read the diff.')
+            const blocks = screen.getAllByTestId(/^file-(?!text-)/).map((block) => block.dataset.testid)
+            expect(blocks).toEqual(['file-SKILL.md', 'file-examples.md', 'file-logo.png', 'file-scripts/z.md'])
+            expect(within(screen.getByTestId('file-SKILL.md')).getByRole('button', { name: 'SKILL.md' })).toHaveAttribute('aria-expanded', 'true')
+            expect(within(screen.getByTestId('file-examples.md')).getByRole('button', { name: 'examples.md' })).toHaveAttribute('aria-expanded', 'false')
+            const about = screen.getByTestId('page-about')
+            expect(within(about).getAllByRole('term').map((term) => term.textContent)).toEqual(['Owner', 'Version', 'Updated'])
+            expect(within(about).getAllByRole('definition').map((value) => value.textContent)).toEqual(['Ada', '3', 'Yesterday'])
+            expect(screen.getByTestId('page-popularity')).toHaveTextContent('VotesComing soonInstallsComing soon')
+            expectComingSoon(screen.getByRole('button', { name: 'Report review' }))
+            expect(screen.queryByTestId('page-source')).toBeNull()
+            expect(screen.queryByRole('button', { name: /^(Fork|Make a copy)$/ })).toBeNull()
+            expect(screen.queryByTestId('same-name')).toBeNull()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('loads a file when it is opened, and says a binary file is not shown without asking for it', async () => {
+        const files = [
+            { path: 'examples.md', content_type: 'text/markdown', size: 3 },
+            { path: 'logo.png', content_type: 'image/png', size: 2048 },
+        ]
+        const onLoadFile = vi.fn().mockResolvedValue({ path: 'examples.md', content_type: 'text/markdown', size: 3, text: '- one' })
+        onPage({ company: [company({ name: 'review', files })], page: { namespace: 'company', name: 'review', from: 'marketplace' }, onLoadFile }, detailOf({ name: 'review', files }))
+        const toggle = within(await screen.findByTestId('file-examples.md')).getByRole('button', { name: 'examples.md' })
+        expect(onLoadFile).not.toHaveBeenCalled()
+        fireEvent.click(toggle)
+        expect(toggle).toHaveAttribute('aria-expanded', 'true')
+        expect(await screen.findByTestId('file-text-examples.md')).toHaveTextContent('- one')
+        expect(onLoadFile).toHaveBeenCalledWith('company', 'review', 'examples.md')
+        fireEvent.click(toggle)
+        expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        fireEvent.click(within(screen.getByTestId('file-logo.png')).getByRole('button', { name: 'logo.png' }))
+        expect(screen.getByTestId('file-logo.png')).toHaveTextContent('Not text (2 KB), so it is not shown here.')
+        expect(onLoadFile).toHaveBeenCalledTimes(1)
+    })
+
+    it('has no Copy button on any file card', async () => {
+        const files = [
+            { path: 'examples.md', content_type: 'text/markdown', size: 3 },
+            { path: 'logo.png', content_type: 'image/png', size: 2048 },
+        ]
+        const onLoadFile = vi.fn().mockResolvedValue({ path: 'examples.md', content_type: 'text/markdown', size: 3, text: '- one' })
+        onPage({ company: [company({ name: 'review', files })], page: { namespace: 'company', name: 'review', from: 'marketplace' }, onLoadFile }, detailOf({ name: 'review', files }))
+        await screen.findByTestId('file-SKILL.md')
+        fireEvent.click(within(screen.getByTestId('file-examples.md')).getByRole('button', { name: 'examples.md' }))
+        await screen.findByTestId('file-text-examples.md')
+        expect(screen.queryByRole('button', { name: /^Copy (SKILL|examples|logo)/ })).toBeNull()
+    })
+
+    it('shows the SKILL.md composed from frontmatter and body when the API sends none', async () => {
+        onPage({ company: [company({ name: 'review' })], page: { namespace: 'company', name: 'review', from: 'marketplace' } }, detailOf({ name: 'review', skill_md: null, frontmatter: { description: 'Reviews.' }, body: 'Read the diff.' }))
+        const text = await screen.findByTestId('file-text-SKILL.md')
+        expect(text.textContent).toBe(composeSkillMd({ description: 'Reviews.' }, 'Read the diff.'))
+    })
+
+    it('says why a file did not load', async () => {
+        const files = [{ path: 'examples.md', content_type: 'text/markdown', size: 3 }]
+        const onLoadFile = vi.fn().mockRejectedValue(new Error('no such file'))
+        onPage({ company: [company({ name: 'review', files })], page: { namespace: 'company', name: 'review', from: 'marketplace' }, onLoadFile }, detailOf({ name: 'review', files }))
+        fireEvent.click(within(await screen.findByTestId('file-examples.md')).getByRole('button', { name: 'examples.md' }))
+        expect(await within(screen.getByTestId('file-examples.md')).findByRole('alert')).toHaveTextContent('no such file')
+    })
+
+    it('puts the switch in Try it out and calls the same handler as the list did', async () => {
+        const onSetAdded = vi.fn().mockResolvedValue(undefined)
+        const { rerender } = onPage({ company: [company({ name: 'review' })], page: { namespace: 'company', name: 'review', from: 'marketplace' }, onSetAdded })
+        const app = screen.getByTestId('client-app')
+        expect(app).toHaveTextContent('AcmeUse it in chat.')
+        fireEvent.click(within(app).getByRole('switch', { name: 'Use review' }))
+        await waitFor(() => expect(onSetAdded).toHaveBeenCalledWith(expect.objectContaining({ name: 'review' }), true))
+        rerender({ company: [company({ name: 'review', added: true })], page: { namespace: 'company', name: 'review', from: 'marketplace' }, onSetAdded, onLoadSkill: vi.fn().mockResolvedValue(detailOf()), ui: clients })
+        expect(screen.getByRole('switch', { name: 'Use review' })).toHaveAttribute('aria-checked', 'true')
+    })
+
+    it('renders each declared client row by its action, for the namespaces it names', async () => {
+        onPage({ company: [company({ name: 'review' })], page: { namespace: 'company', name: 'review', from: 'marketplace' } })
+        const open = screen.getByTestId('client-0-open')
+        expect(open).toHaveAttribute('href', 'https://chat.test/settings')
+        expect(open).toHaveAttribute('target', '_blank')
+        expect(screen.getByTestId('client-0')).toHaveTextContent('Switch it on in its settings.')
+        const command = screen.getByTestId('client-1-command')
+        expect(command).toHaveTextContent('/plugin install review@acme-skills')
+        expect(within(command).getByRole('button', { name: 'Copy code' })).toBeInTheDocument()
+        expect(screen.queryByTestId('client-2')).toBeNull()
+        expect(screen.getByTestId('client-3')).toHaveAttribute('data-greyed', 'true')
+        expect(screen.getByTestId('client-3')).toHaveTextContent('OtherComing soon')
+    })
+
+    it('opens the header tooltips below their button, clear of the panel header above the page', () => {
+        onPage({
+            listing: { format: 'f', limits, skills: [skill({ name: 'review', menu_name: 'personal/review' })] },
+            company: [company({ name: 'review' })],
+            page: { namespace: 'company', name: 'review', from: 'marketplace' },
+        })
+        const report = screen.getByTestId('page-report-reason')
+        expect(report).toHaveTextContent('Coming soon')
+        expect(report.className).toContain('top-full')
+        expect(report.className).not.toContain('bottom-full')
+        expect(screen.getByTestId('same-name-tip').className).toContain('top-full')
+    })
+
+    it('wraps a long command so all of it is readable, and its copy button copies all of it', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+        const long = 'release-notes-for-the-whole-quarter-and-every-team'
+        onPage({ company: [company({ name: long })], page: { namespace: 'company', name: long, from: 'marketplace' } })
+        const command = screen.getByTestId('client-1-command')
+        expect(command.className.split(' ')).toEqual(expect.arrayContaining(['[&_pre]:whitespace-pre-wrap', '[&_pre]:break-all']))
+        fireEvent.click(within(command).getByRole('button', { name: 'Copy code' }))
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith(`/plugin install ${long}@acme-skills`))
+    })
+
+    it('leaves out a command row whose template needs a marketplace the tier has none of', () => {
+        onPage({ company: [company({ name: 'house', tier: 'core', added: true })], page: { namespace: 'company', name: 'house', from: 'core' } })
+        expect(screen.queryByTestId('client-1')).toBeNull()
+        expect(screen.getByTestId('client-0')).toBeInTheDocument()
+    })
+
+    it('shows the Source button only when the skill has a source url, labelled from the config', () => {
+        onPage({ company: [company({ name: 'review', source_url: 'https://github.test/skills/tree/c1/review' })], page: { namespace: 'company', name: 'review', from: 'marketplace' } })
+        const source = screen.getByTestId('page-source')
+        expect(source).toHaveTextContent('GitHub')
+        expect(source).toHaveAttribute('href', 'https://github.test/skills/tree/c1/review')
+        cleanup()
+        onPage({ company: [company({ name: 'review', source_url: 'javascript:alert(1)' })], page: { namespace: 'company', name: 'review', from: 'marketplace' } })
+        expect(screen.queryByTestId('page-source')).toBeNull()
+    })
+
+    it('marks a company skill that shares its name with a personal one, and says which runs', () => {
+        onPage({
+            listing: { format: 'f', limits, skills: [skill({ name: 'review', menu_name: 'personal/review' })] },
+            company: [company({ name: 'review', tags: ['Testing'] })],
+            page: { namespace: 'company', name: 'review', from: 'marketplace' },
+        })
+        const pill = screen.getByTestId('same-name')
+        expect(pill).toHaveTextContent('You have a personal skill with this name')
+        expect(pill).toHaveAccessibleDescription('In chat, /review runs your personal one; this one is company/review.')
+        expect(screen.getByTestId('page-tags')).toHaveTextContent('Testing')
+    })
+
+    it('shows a core skill locked on with For: Everyone, and no Popularity', () => {
+        onPage({ company: [company({ name: 'house', tier: 'core', added: true })], page: { namespace: 'company', name: 'house', from: 'core' } })
+        const about = screen.getByTestId('page-about')
+        expect(within(about).getAllByRole('definition').map((value) => value.textContent)).toEqual(['Core team', '3', 'Everyone'])
+        const toggle = screen.getByRole('switch', { name: 'Use house' })
+        expect(toggle).toHaveAttribute('aria-disabled', 'true')
+        expect(toggle).toHaveAccessibleDescription('Core skills are always on, so you cannot switch them off. The Core team updates them.')
+        expect(screen.queryByTestId('page-popularity')).toBeNull()
+    })
+
+    it('shows a shipped skill with only what it has, and the other clients greyed as working only in the app', () => {
+        onPage(
+            { listing: { format: 'f', limits, skills: [skill({ namespace: 'shipped', name: 'brief', menu_name: 'brief' })] }, page: { namespace: 'shipped', name: 'brief', from: 'core' } },
+            detailOf({ namespace: 'shipped', name: 'brief' })
+        )
+        const about = screen.getByTestId('page-about')
+        expect(within(about).getAllByRole('term').map((term) => term.textContent)).toEqual(['Owner', 'For'])
+        expect(within(about).getAllByRole('definition').map((value) => value.textContent)).toEqual(['App team', 'Everyone'])
+        expect(screen.getByRole('switch', { name: 'Use brief' })).toHaveAccessibleDescription('Shipped skills come with Acme and are always on, so you cannot switch them off.')
+        expect(screen.getByTestId('client-1')).toHaveAttribute('data-greyed', 'true')
+        expect(screen.getByTestId('client-1')).toHaveTextContent('Works only in Acme.')
+        expect(screen.queryByTestId('client-0')).toBeNull()
+    })
+
+    it('says parts of a skill that runs code do not run here, and blocks switching it on with that reason', () => {
+        const onSetAdded = vi.fn()
+        onPage({
+            company: [company({ name: 'review', unavailable: [{ kind: 'scripts', detail: 'scripts/ is not run', executes: true }] })],
+            page: { namespace: 'company', name: 'review', from: 'marketplace' },
+            onSetAdded,
+        })
+        const app = screen.getByTestId('client-app')
+        expect(app).toHaveAttribute('data-greyed', 'true')
+        expect(app).toHaveTextContent('Parts do not run in Acme.')
+        expect(app).not.toHaveTextContent(/only outside/)
+        const toggle = within(app).getByRole('switch', { name: 'Use review' })
+        expect(toggle).toHaveAttribute('aria-checked', 'false')
+        expectBlocked(toggle, 'Parts do not run in Acme.')
+        fireEvent.click(toggle)
+        expect(onSetAdded).not.toHaveBeenCalled()
+    })
+
+    it('keeps the switch of a skill that runs code and is on, so it can be switched off', async () => {
+        const onSetAdded = vi.fn().mockResolvedValue(undefined)
+        onPage({
+            company: [company({ name: 'review', added: true, unavailable: [{ kind: 'scripts', detail: 'scripts/ is not run', executes: true }] })],
+            page: { namespace: 'company', name: 'review', from: 'marketplace' },
+            onSetAdded,
+        })
+        const app = screen.getByTestId('client-app')
+        expect(app).toHaveTextContent('Parts do not run in Acme.')
+        const toggle = within(app).getByRole('switch', { name: 'Use review' })
+        expect(toggle).toHaveAttribute('aria-checked', 'true')
+        expect(toggle).not.toHaveAttribute('aria-disabled')
+        fireEvent.click(toggle)
+        await waitFor(() => expect(onSetAdded).toHaveBeenCalledWith(expect.objectContaining({ name: 'review' }), false))
+    })
+
+    it('shows no same-name chip and no Report on the caller’s own marketplace skill, and keeps its source link', () => {
+        onPage({
+            listing: { format: 'f', limits, skills: [skill({ name: 'release-notes', menu_name: 'personal/release-notes' })] },
+            company: [company({ name: 'release-notes', mine: true, source_url: 'https://github.test/skills/tree/c1/release-notes' })],
+            page: { namespace: 'company', name: 'release-notes', from: 'marketplace' },
+        })
+        expect(screen.queryByTestId('same-name')).toBeNull()
+        expect(screen.queryByTestId('page-report')).toBeNull()
+        expect(screen.getByTestId('page-source')).toHaveAttribute('href', 'https://github.test/skills/tree/c1/release-notes')
+    })
+
+    it('shows Loading in the app row until the company list arrives, with no guessed switch or tier', () => {
+        onPage({ company: null, page: { namespace: 'company', name: 'house', from: 'core' } })
+        const app = screen.getByTestId('client-app')
+        expect(app).toHaveTextContent('Loading…')
+        expect(within(app).queryByRole('switch')).toBeNull()
+        expect(screen.queryByText(/Core skills are always on/)).toBeNull()
+        expect(screen.queryByTestId('client-1')).toBeNull()
+        expect(screen.getByTestId('client-0')).toBeInTheDocument()
+    })
+
+    it('drops a file’s old text when a new revision arrives', async () => {
+        const files = [{ path: 'examples.md', content_type: 'text/markdown', size: 3 }]
+        const page = { namespace: 'company', name: 'review', from: 'marketplace' } as const
+        const onLoadSkill = vi.fn().mockResolvedValue(detailOf({ name: 'review', files }))
+        const onLoadFile = vi.fn().mockResolvedValue({ path: 'examples.md', content_type: 'text/markdown', size: 3, text: 'old text' })
+        const { rerender } = panel({ company: [company({ name: 'review', files })], page, onLoadSkill, onLoadFile, ui: clients })
+        fireEvent.click(within(await screen.findByTestId('file-examples.md')).getByRole('button', { name: 'examples.md' }))
+        expect(await screen.findByTestId('file-text-examples.md')).toHaveTextContent('old text')
+        onLoadFile.mockResolvedValue({ path: 'examples.md', content_type: 'text/markdown', size: 3, text: 'new text' })
+        rerender({ company: [company({ name: 'review', files, version: 4, commit: 'c2' })], page, onLoadSkill, onLoadFile, ui: clients })
+        await waitFor(() => expect(onLoadSkill).toHaveBeenCalledTimes(2))
+        expect(screen.queryByText('old text')).toBeNull()
+        fireEvent.click(within(screen.getByTestId('file-examples.md')).getByRole('button', { name: 'examples.md' }))
+        expect(await screen.findByTestId('file-text-examples.md')).toHaveTextContent('new text')
+    })
+
+    it('disables Export while busy, like Edit and Delete', () => {
+        onPage({
+            listing: { format: 'f', limits, skills: [skill({})] },
+            page: { namespace: 'personal', name: 'refund', from: 'personal' },
+            busy: true,
+            onDelete: vi.fn(),
+            onExportSkill: vi.fn(),
+        })
+        expect(screen.getByRole('button', { name: 'Edit refund' })).toBeDisabled()
+        expect(screen.getByRole('button', { name: 'Delete refund' })).toBeDisabled()
+        expect(screen.getByTestId('client-2-export')).toBeDisabled()
+    })
+
+    it('gives a personal skill Edit, Delete with a confirm, and its export rows, and no Report or Source', async () => {
+        const onEdit = vi.fn()
+        const onDelete = vi.fn().mockResolvedValue(undefined)
+        const onExportSkill = vi.fn().mockResolvedValue(undefined)
+        const onPageChange = vi.fn()
+        onPage({
+            listing: { format: 'f', limits, skills: [skill({ revision_number: 3 })] },
+            page: { namespace: 'personal', name: 'refund', from: 'personal' },
+            onPageChange,
+            onEdit,
+            onDelete,
+            onExportSkill,
+        })
+        expect(screen.queryByTestId('page-report')).toBeNull()
+        expect(screen.queryByTestId('page-source')).toBeNull()
+        expect(within(screen.getByTestId('page-about')).getAllByRole('definition').map((value) => value.textContent)).toEqual(['You', '3'])
+        expect(screen.getByRole('switch', { name: 'Use refund' })).toHaveAccessibleDescription('Switching personal skills off is coming soon.')
+        expect(screen.getByTestId('client-2')).toHaveTextContent('Upload it in its settings.')
+        fireEvent.click(screen.getByTestId('client-2-export'))
+        await waitFor(() => expect(onExportSkill).toHaveBeenCalledWith('personal', 'refund'))
+        fireEvent.click(screen.getByRole('button', { name: 'Edit refund' }))
+        expect(onEdit).toHaveBeenLastCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'refund' }) })
+        fireEvent.click(screen.getByRole('button', { name: 'Delete refund' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
+        await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
+        await waitFor(() => expect(onPageChange).toHaveBeenCalledWith(null))
+    })
+})
+
+describe('SkillsPanel opening a skill page', () => {
+    const detail = (namespace: SkillSummary['namespace']): SkillDetail => ({ ...skill({ namespace }), body: 'Body.', skill_md: 'Body.', frontmatter: {} })
+
+    it.each([
+        ['Marketplace', 'company', 'review', 'company-skill-review'],
+        ['Core', 'company', 'house', 'company-skill-house'],
+        ['Core', 'shipped', 'brief', 'skill-shipped-brief'],
+        ['Personal', 'personal', 'refund', 'skill-personal-refund'],
+    ] as const)('opens from %s’s Open (%s/%s) and the back link returns to the tab', async (tabName, namespace, name, rowId) => {
+        const onLoadSkill = vi.fn().mockResolvedValue(detail(namespace))
+        panel({
+            onLoadSkill,
+            listing: { format: 'f', limits, skills: [skill({}), skill({ namespace: 'shipped', name: 'brief', menu_name: 'brief' })] },
+            company: [company({ name: 'review' }), company({ name: 'house', tier: 'core', added: true })],
+        })
+        openTab(tabName)
+        fireEvent.click(within(screen.getByTestId(rowId)).getByRole('button', { name: `Open ${name}` }))
+        expect(onLoadSkill).toHaveBeenCalledWith(namespace, name)
+        expect(screen.getByTestId('skill-page')).toHaveAttribute('data-namespace', namespace)
+        expect(screen.getByRole('heading', { name })).toBeInTheDocument()
+        expect(screen.queryByRole('tablist')).toBeNull()
+        await screen.findByTestId('file-text-SKILL.md')
+        const back = screen.getByRole('button', { name: `Back to ${tabName}` })
+        expect(back).toHaveTextContent(`← ${tabName}`)
+        fireEvent.click(back)
+        expect(screen.queryByTestId('skill-page')).toBeNull()
+        expect(screen.getByRole('tab', { name: new RegExp(`^${tabName}`) })).toHaveAttribute('aria-selected', 'true')
+        expect(screen.getByTestId(rowId)).toBeInTheDocument()
+    })
+
+    it('moves focus to the page title on opening and back to the row’s Open on returning', async () => {
+        panel({ onLoadSkill: vi.fn().mockResolvedValue(detail('company')), company: [company({ name: 'audit' }), company({ name: 'review' })] })
+        fireEvent.click(screen.getByRole('button', { name: 'Open review' }))
+        expect(screen.getByRole('heading', { name: 'review' })).toHaveFocus()
+        await screen.findByTestId('file-text-SKILL.md')
+        fireEvent.click(screen.getByRole('button', { name: 'Back to Marketplace' }))
+        expect(screen.getByRole('button', { name: 'Open review' })).toHaveFocus()
+    })
+
+    it('returns focus to the row’s Open when a host closes the page', () => {
+        const props = { onLoadSkill: vi.fn().mockResolvedValue(detail('company')), onPageChange: vi.fn(), company: [company({ name: 'review' })] }
+        const { rerender } = panel({ ...props, page: { namespace: 'company', name: 'review', from: 'marketplace' } })
+        expect(screen.getByRole('heading', { name: 'review' })).toHaveFocus()
+        rerender({ ...props, page: null })
+        expect(screen.getByRole('button', { name: 'Open review' })).toHaveFocus()
+    })
+
+    it('reports the page to a host that shows the back link itself, and draws none of its own', () => {
+        const onPageChange = vi.fn()
+        panel({ onLoadSkill: vi.fn().mockResolvedValue(detail('company')), onPageChange, page: null, company: [company({ name: 'review' })] })
+        fireEvent.click(screen.getByRole('button', { name: 'Open review' }))
+        expect(onPageChange).toHaveBeenCalledWith({ namespace: 'company', name: 'review', from: 'marketplace' })
+        cleanup()
+        panel({ onLoadSkill: vi.fn().mockResolvedValue(detail('company')), onPageChange, page: { namespace: 'company', name: 'review', from: 'marketplace' }, company: [company({ name: 'review' })] })
+        expect(screen.getByTestId('skill-page')).toBeInTheDocument()
+        expect(screen.queryByTestId('skill-page-back')).toBeNull()
+    })
+})
+
+describe('SkillsPanel agreed decisions', () => {
+    const TABS = ['Marketplace', 'Core', 'Personal', 'Submissions'] as const
+    const ui = parseUiText({
+        app_name: 'Acme',
+        core_owner: 'Platform team',
+        shipped_owner: 'Acme team',
+        organization: 'Acme Corp',
+        review_noun: 'review',
+        source_label: 'Repo',
+        clients: [
+            { label: 'Desktop', text: 'Switch it on in its settings.', action: 'link', url: 'https://desktop.test/settings', namespaces: ['company'] },
+            { label: 'Terminal', text: 'Run once to install it:', action: 'command', command: 'install {name}@{marketplace}', marketplaces: { contrib: 'acme' }, namespaces: ['company', 'shipped'] },
+            { label: 'Desktop', text: 'Upload it in its settings.', action: 'export', namespaces: ['personal'] },
+            { label: 'Other', action: 'soon' },
+        ],
+    })
+    const listingOf = { format: 'f', limits, skills: [skill({}), skill({ name: 'review', menu_name: 'personal/review', submission: submission({}) }), skill({ namespace: 'shipped', name: 'brief', menu_name: 'brief' })] }
+    const companyOf = [
+        company({ name: 'review', author: { id: 'u-1', display_name: 'Ada' }, source_url: 'https://git.test/review' }),
+        company({ name: 'mine', mine: true, status: 'in_review', submission: submission({}) }),
+        company({ name: 'house', tier: 'core', added: true }),
+    ]
+    const props = (over: Partial<PanelProps> = {}): Partial<PanelProps> => ({
+        ui,
+        listing: listingOf,
+        company: companyOf,
+        publishing: true,
+        onPublish: vi.fn(),
+        onSetAdded: vi.fn(),
+        onShowCompany: vi.fn(),
+        onLoadSkill: vi.fn().mockResolvedValue({ ...skill({ namespace: 'company' }), body: 'Body.', skill_md: 'Body.', frontmatter: {} }),
+        onExportSkill: vi.fn(),
+        onDelete: vi.fn(),
+        ...over,
+    })
+    /** Every word a person can see or hear: the text, and the labels and titles read out instead of it. */
+    const words = () =>
+        [document.body.textContent ?? '', ...Array.from(document.body.querySelectorAll('[aria-label], [title], [placeholder]')).flatMap((el) => ['aria-label', 'title', 'placeholder'].map((name) => el.getAttribute(name) ?? ''))].join(' ')
+    const pages = [
+        ['Marketplace', 'review'],
+        ['Marketplace', 'mine'],
+        ['Core', 'house'],
+        ['Core', 'brief'],
+        ['Personal', 'refund'],
+    ] as const
+    const openPage = (tabName: (typeof TABS)[number], name: string) => {
+        openTab(tabName)
+        fireEvent.click(screen.getByRole('button', { name: `Open ${name}` }))
+    }
+
+    it('names no app, team or review tool of its own when the config gives other words', () => {
+        const forbidden = /Northwind|dOS team|pull request/i
+        for (const tab of ['marketplace', 'core', 'personal', 'submissions'] as const) {
+            for (const publishing of [true, false]) expect(tabSubtitle(tab, publishing, ui)).not.toMatch(forbidden)
+        }
+        const view = panel(props())
+        for (const tabName of TABS) {
+            openTab(tabName)
+            expect(words()).not.toMatch(forbidden)
+        }
+        view.unmount()
+        for (const [tabName, name] of pages) {
+            const page = panel(props())
+            openPage(tabName, name)
+            expect(screen.getByTestId('skill-page')).toBeInTheDocument()
+            expect(words()).not.toMatch(forbidden)
+            page.unmount()
+        }
+    })
+
+    it('has no on/off switch in any tab’s rows, only on a skill’s page', () => {
+        panel(props())
+        for (const tabName of TABS) {
+            openTab(tabName)
+            expect(screen.queryAllByRole('listitem').length).toBeGreaterThan(0)
+            expect(screen.queryByRole('switch')).toBeNull()
+        }
+        openPage('Marketplace', 'review')
+        expect(screen.getByRole('switch', { name: 'Use review' })).toBeInTheDocument()
+    })
+
+    /** Each control that cannot act here is reachable by keyboard, says why, and does nothing when pressed. */
+    const expectEveryBlockedControlExplains = (handlers: ReturnType<typeof vi.fn>[]) => {
+        const blocked = Array.from(document.body.querySelectorAll<HTMLElement>('[aria-disabled="true"]'))
+        for (const control of blocked) {
+            expect(control).not.toHaveAttribute('disabled')
+            expect(control.tabIndex).toBeGreaterThanOrEqual(0)
+            control.focus()
+            expect(control).toHaveFocus()
+            expect(control.getAttribute('aria-describedby')).toBeTruthy()
+            expect(computeDescription(control)).not.toBe('')
+            fireEvent.click(control)
+            fireEvent.keyDown(control, { key: 'Enter' })
+            fireEvent.keyDown(control, { key: ' ' })
+        }
+        for (const handler of handlers) expect(handler).not.toHaveBeenCalled()
+        expect(screen.queryByRole('menuitem')).toBeNull()
+        return blocked.length
+    }
+    const computeDescription = (control: HTMLElement) =>
+        (control.getAttribute('aria-describedby') ?? '')
+            .split(/\s+/)
+            .map((id) => document.getElementById(id)?.textContent?.trim() ?? '')
+            .join(' ')
+            .trim()
+
+    it('keeps every disabled control in the panel focusable, described and inert', () => {
+        const handlers = { onImportZip: vi.fn(), onImportFiles: vi.fn(), onEdit: vi.fn(), onPublish: vi.fn(), onSetAdded: vi.fn() }
+        // At the limit, with no page and with submitting off: the states that block the most.
+        panel({ ...props(handlers), listing: { ...listingOf, limits: { ...limits, max_personal_skills: 1 } }, publishing: false, onLoadSkill: undefined })
+        let seen = 0
+        for (const tabName of TABS) {
+            openTab(tabName)
+            seen += expectEveryBlockedControlExplains(Object.values(handlers))
+        }
+        expect(seen).toBeGreaterThan(0)
+    })
+
+    it('keeps every disabled control on a skill page focusable, described and inert', () => {
+        const runsCode = [{ kind: 'scripts', detail: 'scripts/ is not run', executes: true }]
+        let seen = 0
+        for (const [tabName, name] of [...pages, ['Marketplace', 'scripted'] as const]) {
+            const handlers = { onSetAdded: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), onExportSkill: vi.fn() }
+            const view = panel(props({ ...handlers, company: [...companyOf, company({ name: 'scripted', unavailable: runsCode })] }))
+            openPage(tabName, name)
+            seen += expectEveryBlockedControlExplains(Object.values(handlers))
+            view.unmount()
+        }
+        // Report, the locked switches of core, shipped and personal skills, and the blocked one of 'scripted'.
+        expect(seen).toBeGreaterThanOrEqual(5)
     })
 })
 
@@ -1348,6 +1960,7 @@ describe('skills plugin', () => {
         fireEvent.click(await screen.findByTestId('skills-workspace-item'))
         await screen.findByTestId('skills-panel')
         fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Open refund' }))
         fireEvent.click(await screen.findByRole('button', { name: 'Edit refund' }))
         const drawer = await screen.findByTestId('skills-editor')
         expect(drawer.parentElement).toHaveAttribute('data-surface', 'drawer')
@@ -1381,6 +1994,7 @@ describe('skills plugin', () => {
         fireEvent.click(await screen.findByTestId('skills-workspace-item'))
         await screen.findByTestId('skills-panel')
         fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Open refund' }))
         fireEvent.click(await screen.findByRole('button', { name: 'Edit refund' }))
         await screen.findByTestId('skills-editor')
         fireEvent.click(screen.getByTestId('skill-delete'))
@@ -1389,6 +2003,39 @@ describe('skills plugin', () => {
         const removal = calls.find((call) => call.url.includes('/api/skills/personal?name=refund'))
         expect(removal?.init?.method).toBe('DELETE')
         expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
+    })
+
+    it('opens a skill page with the back link in the panel title, loading files through GET /api/skills/file', async () => {
+        const calls: string[] = []
+        const marketplace = [{ ...company({ name: 'review', files: [{ path: 'examples.md', content_type: 'text/markdown', size: 5 }] }) }]
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                calls.push(url)
+                if (url.endsWith('/api/skills')) return json(listing([skill({})]))
+                if (url.endsWith('/api/skills/company')) return json({ format: 'f', skills: marketplace })
+                if (url.includes('/api/skills/skill?')) return json({ ...skill({ namespace: 'company', name: 'review', files: marketplace[0].files }), body: 'Read it.', skill_md: 'Read it.\n', frontmatter: {} })
+                if (url.includes('/api/skills/file?')) return json({ path: 'examples.md', content_type: 'text/markdown', size: 5, text: '- one' })
+                throw new Error(`unexpected ${url}`)
+            })
+        )
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        fireEvent.click(await screen.findByRole('button', { name: 'Open review' }))
+        expect(await screen.findByTestId('file-text-SKILL.md')).toHaveTextContent('Read it.')
+        expect(calls).toContain('http://api.test/api/skills/skill?name=review&namespace=company')
+        const back = screen.getByRole('button', { name: 'Back to Marketplace' })
+        expect(back).toHaveTextContent('← Marketplace')
+        expect(back.closest('h2')).not.toBeNull()
+        expect(screen.queryByText('Skills shared by people in your organization. Switch on the ones you want to use.')).toBeNull()
+        fireEvent.click(within(screen.getByTestId('file-examples.md')).getByRole('button', { name: 'examples.md' }))
+        expect(await screen.findByTestId('file-text-examples.md')).toHaveTextContent('- one')
+        expect(calls).toContain('http://api.test/api/skills/file?namespace=company&name=review&path=examples.md')
+        fireEvent.click(screen.getByTestId('skill-page-back'))
+        expect(await screen.findByRole('heading', { name: 'Skills' })).toBeInTheDocument()
+        expect(screen.getByTestId('company-skill-review')).toBeInTheDocument()
     })
 
     it('yields the panel kind to another feature and renders nothing without personal skills', async () => {

@@ -141,3 +141,12 @@ async def test_sync_skips_an_unparseable_skill_and_mirrors_the_rest(company, ten
 
     assert result.added == ("deploy",)
     assert await company.get(tenant, "broken") is None
+
+
+async def test_sync_stores_the_source_url_with_a_new_or_changed_skill(company, tenant: str) -> None:
+    url = "https://github.test/skills/tree/c1/review"
+    await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", mirrored().files, "review", url=url)])
+    assert (await company.get(tenant, "review")).url == url
+
+    await company.sync(tenant, "contrib", "c2", [mirrored("deploy")])
+    assert (await company.get(tenant, "deploy")).url is None

@@ -11,6 +11,12 @@
   "commit": "9f2c4e1b7a3d5f60c8e2b1a4d7f9e3c5b6a8d0f2",
   "synced_at": "2026-12-14T09:30:00Z",
   "author": {"id": null, "display_name": null},
+  "mode": "both",
+  "argument_hint": null,
+  "unavailable": [],
+  "files": [{"path": "references/policy.md", "content_type": "text/markdown", "size": 812}],
+  "metadata": {},
+  "source_url": "https://github.com/example/skills/tree/9f2c4e1b7a3d5f60c8e2b1a4d7f9e3c5b6a8d0f2/handbook",
   "tags": null,
   "counts": null
 }
