@@ -154,11 +154,12 @@ export function renameRefusal(skill: SkillSummary, company: readonly CompanySkil
 /** The endings of the files the editor can write, as the server types them (`bundle.content_type_for`). */
 export const TEXT_FILE_ENDINGS = ['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.csv', '.html', '.py', '.sh', '.js', '.ts'] as const
 
-/** Why `path` cannot be added to a skill beside `taken`, or `null` when it can. */
-export function newFileProblem(path: string, taken: readonly string[]): string | null {
-    if (path.trim() === '') return 'Type a path, such as references/notes.md.'
+/** Why `path` cannot be added to a skill beside `taken`, or `null` when it can; spaces around `path` are ignored, as it is added trimmed. */
+export function newFileProblem(rawPath: string, taken: readonly string[]): string | null {
+    const path = rawPath.trim()
+    if (path === '') return 'Type a path, such as references/notes.md.'
     const parts = path.split('/')
-    if (path !== path.trim() || path.includes('\\') || parts.some((part) => part === '' || part === '.' || part === '..')) {
+    if (path.includes('\\') || parts.some((part) => part === '' || part === '.' || part === '..')) {
         return 'Use a path inside the skill, such as references/notes.md.'
     }
     if (path.toLowerCase() === 'skill.md') return 'SKILL.md is the skill itself; pick another name.'
@@ -241,7 +242,7 @@ export function worksInLabel(value: WorksIn, appName: string): string {
     return value === 'everywhere' ? 'Everywhere' : value === 'app_only' ? `Only in ${appName}` : `Only outside ${appName}`
 }
 
-const text = (value: unknown, fallback: string): string => (typeof value === 'string' && value.trim() ? value : fallback)
+const text = (value: unknown, fallback: string): string => (typeof value === 'string' && value.trim() ? value.trim() : fallback)
 
 const NAMESPACES: ClientNamespace[] = ['company', 'shipped', 'personal']
 
@@ -260,7 +261,7 @@ function parseClient(raw: unknown): SkillClientRow | null {
     const row = raw as Record<string, unknown>
     if (typeof row.label !== 'string' || !row.label.trim()) return null
     const namespaces = Array.isArray(row.namespaces) ? NAMESPACES.filter((namespace) => (row.namespaces as unknown[]).includes(namespace)) : NAMESPACES
-    const base = { label: row.label, text: typeof row.text === 'string' ? row.text : '', namespaces }
+    const base = { label: row.label.trim(), text: typeof row.text === 'string' ? row.text : '', namespaces }
     switch (row.action) {
         case 'link':
             return typeof row.url === 'string' && isWebUrl(row.url) ? { ...base, action: 'link', url: row.url } : null
@@ -270,7 +271,7 @@ function parseClient(raw: unknown): SkillClientRow | null {
             if (typeof row.marketplaces === 'object' && row.marketplaces !== null) {
                 for (const [tier, name] of Object.entries(row.marketplaces)) if (typeof name === 'string') marketplaces[tier] = name
             }
-            return { ...base, action: 'command', command: row.command, marketplaces }
+            return { ...base, action: 'command', command: row.command.trim(), marketplaces }
         }
         case 'export':
             return { ...base, action: 'export' }
@@ -298,7 +299,7 @@ export function parseUiText(raw: unknown): SkillsUiText {
     if (typeof ui.subtitles === 'object' && ui.subtitles !== null) {
         for (const tab of ['marketplace', 'core', 'personal', 'submissions'] as const) {
             const line = (ui.subtitles as Record<string, unknown>)[tab]
-            if (typeof line === 'string' && line.trim()) subtitles[tab] = line
+            if (typeof line === 'string' && line.trim()) subtitles[tab] = line.trim()
         }
     }
     return {
@@ -310,8 +311,8 @@ export function parseUiText(raw: unknown): SkillsUiText {
         subtitles,
         source_label: text(ui.source_label, DEFAULT_UI_TEXT.source_label),
         clients: Array.isArray(ui.clients) ? ui.clients.map(parseClient).filter((row): row is SkillClientRow => row !== null) : [],
-        ...(typeof ui.on_off_note === 'string' && ui.on_off_note.trim() ? { on_off_note: ui.on_off_note } : {}),
-        tags: Array.isArray(ui.tags) ? ui.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '' && !tag.includes(',')) : [],
+        ...(typeof ui.on_off_note === 'string' && ui.on_off_note.trim() ? { on_off_note: ui.on_off_note.trim() } : {}),
+        tags: Array.isArray(ui.tags) ? ui.tags.flatMap((tag): string[] => (typeof tag === 'string' && tag.trim() !== '' && !tag.includes(',') ? [tag.trim()] : [])) : [],
     }
 }
 

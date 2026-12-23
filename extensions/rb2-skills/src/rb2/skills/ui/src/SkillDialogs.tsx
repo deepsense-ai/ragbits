@@ -45,7 +45,7 @@ export function ConfirmDialog({
             testId={testId}
             footer={
                 <div className="flex items-center justify-end gap-2">
-                    <button type="button" onClick={onClose} className="agui-button" data-variant="bordered" data-testid={`${testId}-cancel`}>
+                    <button type="button" onClick={onClose} disabled={busy} className="agui-button" data-variant="bordered" data-testid={`${testId}-cancel`}>
                         Cancel
                     </button>
                     <button
@@ -116,7 +116,7 @@ export function ForkDialog({
             testId="skill-fork"
             footer={
                 <div className="flex items-center justify-end gap-2">
-                    <button type="button" onClick={onClose} className="agui-button" data-variant="bordered" data-testid="skill-fork-cancel">
+                    <button type="button" onClick={onClose} disabled={busy} className="agui-button" data-variant="bordered" data-testid="skill-fork-cancel">
                         Cancel
                     </button>
                     {empty ? (
@@ -152,6 +152,7 @@ export function ForkDialog({
                     type="text"
                     value={newName}
                     onChange={(event) => setNewName(event.target.value)}
+                    disabled={busy}
                     aria-describedby={`${inputId}-hint`}
                     className={`w-full rounded-md border ${CONTROL_BORDER} bg-surface px-2.5 py-1.5 text-sm ${FOCUS_RING}`}
                     data-testid="skill-fork-name"

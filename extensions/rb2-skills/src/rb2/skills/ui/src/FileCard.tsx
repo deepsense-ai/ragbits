@@ -140,6 +140,11 @@ export function FileBlock({ path, defaultOpen = false, text, load, note }: { pat
             }
         )
     }
+    // Only the first render decides: a card that starts open has no click to load it.
+    useEffect(() => {
+        if (defaultOpen) void fetchText()
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
     const toggle = () => {
         const next = !open
         setOpen(next)

@@ -1347,7 +1347,7 @@ def test_a_new_skill_can_be_saved_with_files(client: TestClient) -> None:
         ({"../escape.md": "x"}, "cannot be stored"),
         ({"/abs.md": "x"}, "cannot be stored"),
         ({"SKILL.md": "x"}, "saved as `skill_md`"),
-        ({"skill.md": "x"}, "would shadow SKILL.md"),
+        ({"skill.md": "x"}, "saved as `skill_md`"),
         ({"logo.png": "x"}, "not a text file"),
         ({"Makefile": "x"}, "not a text file"),
         ({"missing.md": None}, "no file 'missing.md' to delete"),

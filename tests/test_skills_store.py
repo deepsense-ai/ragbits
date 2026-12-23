@@ -341,6 +341,31 @@ async def test_a_new_name_may_not_be_a_built_in_command(db, files, tenant) -> No
     assert [record.name for record in await service.list(tenant, "alice")] == ["a"]
 
 
+async def test_a_rename_is_refused_for_its_name_before_the_listing_fields_are_checked(db, files, tenant) -> None:
+    from rb2.skills.bundle import SkillError
+    from rb2.skills.store import RenameRefused
+
+    service = SkillService(db, files, commands=frozenset({"compact"}), tags=("Dev",))
+    await service.save_bundle(tenant, "alice", bundle("a", "1"))
+    bad_tag = b"---\ndescription: d\nmetadata:\n  tags: Nope\n---\n\n1\n"
+    with pytest.raises(SkillError, match="built-in command"):
+        await service.write_skill_md(tenant, "alice", "a", bad_tag, new_name="compact")
+    with pytest.raises(RenameRefused, match="no skill called"):
+        await service.write_skill_md(tenant, "alice", "missing", bad_tag, new_name="other")
+    with pytest.raises(SkillError, match="is not one of the tags"):
+        await service.write_skill_md(tenant, "alice", "a", bad_tag)
+
+
+@pytest.mark.parametrize("path", ["skill.md", "Skill.MD"])
+async def test_skill_md_in_any_case_is_not_an_extra_file(db, files, tenant, path: str) -> None:
+    from rb2.skills.bundle import SkillError
+
+    service = SkillService(db, files)
+    await service.save_bundle(tenant, "alice", bundle("a", "1"))
+    with pytest.raises(SkillError, match="is saved as `skill_md`"):
+        await service.write_skill_md(tenant, "alice", "a", b"---\ndescription: d\n---\n\n1\n", files={path: "x"})
+
+
 class _Racing(LocalDirectoryFileStorage):
     """Runs ``meanwhile`` once, when the first file of a new revision under ``prefix`` is written."""
 

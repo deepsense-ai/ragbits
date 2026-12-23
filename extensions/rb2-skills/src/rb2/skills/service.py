@@ -213,7 +213,7 @@ class SkillService:
         stored = None if record is None else await self.store.aexport(record)
         next_files = dict(stored or {})
         for path, text in (files or {}).items():
-            if path == SKILL_FILE:
+            if path.lower() == SKILL_FILE.lower():
                 raise SkillError(f"{SKILL_FILE} is saved as `skill_md`, not as one of `files`")
             if text is None:
                 if next_files.pop(path, None) is None:
@@ -226,10 +226,10 @@ class SkillService:
         renaming = target != name
         next_files[SKILL_FILE] = rename_skill_md(skill_md, target) if renaming else skill_md
         previous = parse_bundle(name, {SKILL_FILE: stored[SKILL_FILE]}).manifest if stored else None
-        check_listing_fields(
-            parse_bundle(validate_name(target), {SKILL_FILE: next_files[SKILL_FILE]}).manifest, self.tags, previous
-        )
         if not renaming:
+            check_listing_fields(
+                parse_bundle(validate_name(target), {SKILL_FILE: next_files[SKILL_FILE]}).manifest, self.tags, previous
+            )
             return await self.import_files(
                 tenant_id,
                 user_id,
@@ -247,6 +247,7 @@ class SkillService:
             )
         await self.refuse_company_name(tenant_id, user_id, target, allow_own=False)
         await self.store.db.aread(lambda view: refuse_rename_in(view, tenant_id, user_id, name))
+        check_listing_fields(parse_bundle(target, {SKILL_FILE: next_files[SKILL_FILE]}).manifest, self.tags, previous)
         bundle = parse_bundle(target, next_files, source=f"rename of {name}")
         return await self.store.arename(
             tenant_id,
