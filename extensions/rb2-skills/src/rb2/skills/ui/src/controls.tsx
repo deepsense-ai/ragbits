@@ -5,9 +5,11 @@
 import { useId, type ReactNode } from 'react'
 import { Icon } from '@ragbits/agui-react'
 import { isWebUrl, type SkillsUiText, type Submission, type SyncState } from './api'
-import { STATUS_LABEL, syncTip, type SkillStatus } from './status'
+import { NEEDS_ACTION, STATUS_LABEL, syncTip, type SkillStatus } from './status'
 
 export const COMING_SOON = 'Coming soon'
+/** The text with its first letter upper-cased, for a configured word that starts a sentence. */
+export const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 export const coreLocked = (ui: SkillsUiText) => `Core skills are always on, so you cannot switch them off. The ${ui.core_owner} updates them.`
 export const shippedLocked = (ui: SkillsUiText) => `Shipped skills come with ${ui.app_name} and are always on, so you cannot switch them off.`
 
@@ -156,16 +158,20 @@ const DOT: Record<SkillStatus, string> = {
     private: 'border border-ink-muted',
     in_review: 'bg-warning',
     removal_in_review: 'bg-warning',
-    changes_requested: 'bg-alert',
-    checks_failed: 'bg-alert',
+    changes_requested: 'bg-warning',
+    checks_failed: 'bg-warning',
     declined: 'bg-ink-faint',
 }
 
-/** One badge style for every status, told apart by its dot; links to the pull request when there is one. */
+/**
+ * One badge style for every status, told apart by its dot; links to the pull request when there is one.
+ * A status in which the author must act is amber all over, not only its dot.
+ */
 export function StatusBadge({ name, status, submission, reviewNoun }: { name: string; status: SkillStatus; submission?: Submission | null; reviewNoun: string }) {
     const text = STATUS_LABEL[status]
+    const tone = NEEDS_ACTION.includes(status) ? 'border-warning bg-warning/10 text-ink' : 'border-line text-ink-muted'
     const badge = (
-        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-xs text-ink-muted">
+        <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs ${tone}`}>
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${DOT[status]}`} />
             {text}
         </span>

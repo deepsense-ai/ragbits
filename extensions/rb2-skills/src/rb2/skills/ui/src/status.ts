@@ -43,6 +43,9 @@ export function companyStatus(skill: CompanySkill): SkillStatus {
     return skill.mine ? COMPANY_STATUS[skill.status] : 'public'
 }
 
+/** The statuses in which the author must act before a reviewer goes on: shown in amber. */
+export const NEEDS_ACTION: readonly SkillStatus[] = ['changes_requested', 'checks_failed']
+
 export function byName<T extends { name: string }>(skills: readonly T[]): T[] {
     return [...skills].sort((a, b) => a.name.localeCompare(b.name))
 }

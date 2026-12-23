@@ -22,3 +22,4 @@ export {
 export * from './extension'
 export { useChatPluginContext } from './pluginContext'
 export { safeStorage } from './safeStorage'
+export { ToastProvider, useToast } from './components/Toast'

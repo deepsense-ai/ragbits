@@ -11,7 +11,8 @@
     "url": "https://github.com/example-org/skills-contrib/pull/41",
     "number": 41,
     "kind": "version",
-    "notes": "Checks the tests too."
+    "notes": "Checks the tests too.",
+    "updated_at": "2026-12-15T10:12:00Z"
   },
   "status": "in_review",
   "commit": "3b7e1d9a0c4f6e2b8d5a1c7f9e3b0d4a6c8e2f1b",

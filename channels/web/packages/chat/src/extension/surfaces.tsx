@@ -376,7 +376,7 @@ function Overlay({
                         <Icon name="x" />
                     </button>
                 </div>
-                <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-5 py-4">
                     {children}
                 </div>
                 {footer && <div className="border-t border-line px-5 py-3">{footer}</div>}

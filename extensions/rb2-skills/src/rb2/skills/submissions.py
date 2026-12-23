@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, Literal, Protocol
 
 from rb2.db import Context, ReadView, WriteView
@@ -63,23 +64,40 @@ MAX_PUBLISHED_DESCRIPTION_CHARS = 1024
 RESERVED_NAME_WORDS = ("claude", "anthropic")
 
 
+#: Which of the company repos' rules a skill breaks (:class:`NotPublishable`).
+PublishRule = Literal["description_too_long", "underscore", "double_hyphen", "reserved_word"]
+
+
+class NotPublishable(SkillError):
+    """The company repos would refuse the skill (422); ``rule`` names the rule it breaks."""
+
+    def __init__(self, message: str, rule: PublishRule) -> None:
+        super().__init__(message)
+        self.rule: PublishRule = rule
+
+
 def refuse_unpublishable(name: str, description: str) -> None:
     """Refuse what the company repos' validator refuses, before a pull request opens.
 
     A personal skill may keep such a name or description; only publishing it is refused.
     """
     if len(description) > MAX_PUBLISHED_DESCRIPTION_CHARS:
-        raise SkillError(
+        raise NotPublishable(
             f"{name!r} cannot be published: its description is {len(description)} characters, "
-            f"and the company repos take at most {MAX_PUBLISHED_DESCRIPTION_CHARS}"
+            f"and the company repos take at most {MAX_PUBLISHED_DESCRIPTION_CHARS}",
+            "description_too_long",
         )
     if "_" in name:
-        raise SkillError(f"{name!r} cannot be published: the company repos take no `_` in a name; use `-`")
+        raise NotPublishable(
+            f"{name!r} cannot be published: the company repos take no `_` in a name; use `-`", "underscore"
+        )
     if "--" in name:
-        raise SkillError(f"{name!r} cannot be published: the company repos take no `--` in a name")
+        raise NotPublishable(f"{name!r} cannot be published: the company repos take no `--` in a name", "double_hyphen")
     reserved = next((word for word in RESERVED_NAME_WORDS if word in name), None)
     if reserved is not None:
-        raise SkillError(f"{name!r} cannot be published: the company repos take no {reserved!r} in a name")
+        raise NotPublishable(
+            f"{name!r} cannot be published: the company repos take no {reserved!r} in a name", "reserved_word"
+        )
 
 
 @dataclass(frozen=True)
@@ -91,6 +109,18 @@ class PullRequest:
 
 class PublishFailed(SkillError):
     """The publisher could not open the pull request (502); names the failure's type, never its message."""
+
+
+class RunsCode(SkillError):
+    """The skill has parts that would run code, which the company repos do not take yet."""
+
+
+class NothingToSubmit(SkillError):
+    """The author's copy is the same as their company skill's current version."""
+
+
+class MergedNotMirrored(SkillAlreadyExists):
+    """The author's submission of the skill is merged, and the marketplace does not show it yet (409)."""
 
 
 class SkillPublisher(Protocol):
@@ -126,6 +156,8 @@ class Submission:
     pull: PullRequest
     #: For a ``version``: the mirror's version it was proposed against; its merge settles past it.
     base_version: int | None = None
+    #: When the row was last written: the publish, or the last state change :meth:`Submissions.refresh` saw.
+    updated_at: datetime | None = None
 
 
 class Submissions:
@@ -163,7 +195,7 @@ class Submissions:
         except Exception as exc:
             logger.exception("[skills] could not open the pull request for %r", name)
             raise PublishFailed(f"could not open the pull request: {type(exc).__name__}") from exc
-        submission = Submission(name, kind, record.revision, notes, pull, base_version)
+        submission = Submission(name, kind, record.revision, notes, pull, base_version, now_utc())
 
         def write(txn: WriteView) -> None:
             # A save, rename or delete may have landed while the pull request opened.
@@ -196,7 +228,7 @@ class Submissions:
             raise NoSuchSkill(f"you have no skill called {name!r}")
         executes = [item.detail for item in record.unavailable if item.executes]
         if executes:
-            raise SkillError(f"{name!r} cannot be published because it would run code: " + "; ".join(executes))
+            raise RunsCode(f"{name!r} cannot be published because it would run code: " + "; ".join(executes))
         refuse_unpublishable(name, record.manifest.description or record.description)
         files = await self.service.store.aexport(record)
         kind: SubmissionKind = "publish"
@@ -206,7 +238,7 @@ class Submissions:
             if company.author != user_id:
                 raise NameTaken(f"a company skill is already called {name!r}")
             if await self.company.export(tenant_id, name) == files:
-                raise SkillError(f"nothing changed in {name!r} since the company version")
+                raise NothingToSubmit(f"nothing changed in {name!r} since the company version")
             kind = "version"
             base_version = company.version
         await self.db.aread(lambda view: self._refuse_blocked(view, tenant_id, user_id, name))
@@ -222,9 +254,9 @@ class Submissions:
             if key[2] != name or row["state"] not in BLOCKING_STATES:
                 continue
             if key[1] == user_id:
-                if row["state"] in OPEN_STATES:
-                    continue
-                raise SkillAlreadyExists(f"{name!r} is merged and not in the company skills yet")
+                if row["state"] == "merged":
+                    raise MergedNotMirrored(f"{name!r} is merged and reaches the marketplace soon")
+                continue
             raise NameTaken(f"someone else's skill called {name!r} is already in review")
 
     async def for_user(self, tenant_id: str, user_id: str) -> dict[str, Submission]:
@@ -264,7 +296,7 @@ class Submissions:
                 continue
             if pull == submission.pull:
                 continue
-            updated = replace(submission, pull=pull)
+            updated = replace(submission, pull=pull, updated_at=now_utc())
             if pull.state != "merged" or not await self._merged(tenant_id, user_id, updated, seen_merged=False):
                 await self.db.awrite(
                     lambda txn, user_id=user_id, updated=updated: txn.put(
@@ -331,7 +363,7 @@ class Submissions:
             "url": submission.pull.url,
             "number": submission.pull.number,
             "state": submission.pull.state,
-            "updated_at": now_utc(),
+            "updated_at": submission.updated_at or now_utc(),
         }
 
     @staticmethod
@@ -339,7 +371,8 @@ class Submissions:
         pull = PullRequest(int(row["number"]), str(row["url"]), row["state"])
         base = row.get("base_version")
         notes = str(row.get("notes", ""))
-        return Submission(name, row["kind"], str(row["revision"]), notes, pull, None if base is None else int(base))
+        base_version = None if base is None else int(base)
+        return Submission(name, row["kind"], str(row["revision"]), notes, pull, base_version, row.get("updated_at"))
 
 
 __all__ = [
@@ -347,9 +380,14 @@ __all__ = [
     "FOLLOWED_STATES",
     "MAX_PUBLISHED_DESCRIPTION_CHARS",
     "OPEN_STATES",
+    "MergedNotMirrored",
+    "NotPublishable",
+    "PublishRule",
     "RESERVED_NAME_WORDS",
+    "NothingToSubmit",
     "PublishFailed",
     "PullRequest",
+    "RunsCode",
     "SkillPublisher",
     "Submission",
     "SubmissionKind",

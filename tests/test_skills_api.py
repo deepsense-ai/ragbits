@@ -29,7 +29,7 @@ from rb2.skills import (
     Submissions,
     skills,
 )
-from rb2.skills.responses import CompanySkillsResponse, SubmissionResponse
+from rb2.skills.responses import CompanySkillsResponse, PublishCheckResponse, SubmissionResponse
 from rb2.skills.store import SUBMISSIONS
 from rb2.web import WebChannel
 
@@ -1036,6 +1036,71 @@ def test_a_skill_imported_with_a_bad_works_in_saves_unchanged_but_not_changed_to
     assert tagged_client.put("/api/skills/personal", json={"name": "refund", "skill_md": other}).status_code == 422
 
 
+def test_the_publish_check_says_what_publish_would_do_without_opening_anything(
+    publishing_as, publisher: FakePublisher, db_conn, tenant
+) -> None:
+    def check(c: TestClient, name: str) -> dict:
+        answer = c.get("/api/skills/personal/publish/check", params={"name": name})
+        assert answer.status_code == 200, answer.text
+        PublishCheckResponse.model_validate(answer.json())
+        return answer.json()
+
+    with publishing_as("alice") as alice:
+        alice.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+        assert check(alice, "refund") == {
+            "kind": "publish",
+            "refusal": None,
+            "reason": None,
+            "rule": None,
+            "max_description_chars": 1024,
+        }
+        assert check(alice, "ghost")["refusal"] == "not_found"
+
+        scripted = {"SKILL.md": SKILL.encode(), "scripts/run.sh": b"echo hi\n"}
+        alice.post("/api/skills/import", json=files_payload("runner", scripted))
+        assert check(alice, "runner")["refusal"] == "runs_code"
+
+        assert alice.post("/api/skills/company/edit", json={"name": "reviewer"}).status_code == 201
+        unchanged = check(alice, "reviewer")
+        assert (unchanged["kind"], unchanged["refusal"]) == (None, "nothing_to_submit")
+        assert "nothing changed" in unchanged["reason"]
+
+        alice.post("/api/skills/import", json=files_payload("deploy", {"SKILL.md": SKILL.encode()}))
+        company = skills(None).company_for(db_conn)
+        asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("deploy", COMPANY_FILES, "deploy")]))
+        assert check(alice, "deploy")["refusal"] == "name_taken"
+
+        assert alice.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 201
+        again = check(alice, "refund")
+        assert (again["kind"], again["refusal"]) == ("publish", None)
+    with publishing_as("bob") as bob:
+        bob.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+        assert check(bob, "refund")["refusal"] == "name_taken"
+    assert publisher.proposed == ["refund"]
+
+
+def test_the_publish_check_says_publishing_is_off_instead_of_404(client: TestClient) -> None:
+    client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    answer = client.get("/api/skills/personal/publish/check", params={"name": "refund"})
+    assert answer.status_code == 200
+    assert answer.json() == {
+        "kind": None,
+        "refusal": "publishing_off",
+        "reason": "publishing is off",
+        "rule": None,
+        "max_description_chars": 1024,
+    }
+
+
+def test_a_submission_says_when_it_was_opened(publishing_client: TestClient) -> None:
+    c = publishing_client
+    c.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    published = c.post("/api/skills/personal/publish", json={"name": "refund"}).json()
+    assert datetime.fromisoformat(published["updated_at"].replace("Z", "+00:00")).tzinfo is not None
+    listed = next(s for s in c.get("/api/skills").json()["skills"] if s["name"] == "refund")
+    assert listed["submission"]["updated_at"] == published["updated_at"]
+
+
 class ScopesByUser:
     """A scope source that grants ``skills:booking_change`` to carol alone."""
 
@@ -1305,6 +1370,62 @@ def test_a_files_only_save_passes_listing_fields_that_did_not_change(tagged_clie
     assert saved.status_code == 200, saved.text
 
 
+def check_of(c: TestClient, name: str) -> dict:
+    answer = c.get("/api/skills/personal/publish/check", params={"name": name})
+    assert answer.status_code == 200, answer.text
+    PublishCheckResponse.model_validate(answer.json())
+    return answer.json()
+
+
+def test_the_publish_check_refuses_a_merged_submission_but_not_an_open_one(
+    publishing_client: TestClient, db_conn, tenant
+) -> None:
+    c = publishing_client
+    c.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    assert c.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 201
+    assert check_of(c, "refund")["refusal"] is None
+    set_submission_state(db_conn, tenant, "alice", "refund", "merged")
+    merged = check_of(c, "refund")
+    assert (merged["kind"], merged["refusal"]) == (None, "merged")
+    assert "merged" in merged["reason"]
+    assert c.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("name", "description", "rule"),
+    [
+        ("pr_review", "Reviews.", "underscore"),
+        ("pr--review", "Reviews.", "double_hyphen"),
+        ("claude-review", "Reviews.", "reserved_word"),
+        ("review", "x" * 1025, "description_too_long"),
+    ],
+    ids=["underscore", "double_hyphen", "reserved_word", "description_too_long"],
+)
+def test_the_publish_check_names_the_rule_a_skill_breaks(
+    publishing_client: TestClient, name: str, description: str, rule: str
+) -> None:
+    text = f"---\ndescription: {description}\n---\n\nRead the diff.\n"
+    assert publishing_client.put("/api/skills/personal", json={"name": name, "skill_md": text}).status_code == 200
+    answer = check_of(publishing_client, name)
+    assert (answer["refusal"], answer["rule"]) == ("not_publishable", rule)
+    assert check_of(publishing_client, "ghost")["rule"] is None
+
+
+def test_the_publish_check_takes_a_name_of_at_most_64_characters(publishing_client: TestClient) -> None:
+    long = publishing_client.get("/api/skills/personal/publish/check", params={"name": "a" * 65})
+    assert long.status_code == 422
+    empty = publishing_client.get("/api/skills/personal/publish/check", params={"name": ""})
+    assert empty.status_code == 422
+
+
+def test_the_publish_check_of_another_users_skill_is_not_found(publishing_as) -> None:
+    with publishing_as("alice") as alice:
+        alice.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+        assert check_of(alice, "refund")["refusal"] is None
+    with publishing_as("bob") as bob:
+        assert check_of(bob, "refund")["refusal"] == "not_found"
+
+
 STALE = "This skill changed in another window. Reload it and try again."
 
 
@@ -1359,3 +1480,14 @@ def test_a_company_skills_tags_keep_their_nullable_type_for_older_clients() -> N
 
     tags = CompanySkillResponse.model_json_schema()["properties"]["tags"]
     assert {"type": "null"} in tags["anyOf"]
+
+
+def test_the_publish_check_carries_the_longest_description_the_company_repos_take(
+    publishing_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert check_of(publishing_client, "ghost")["max_description_chars"] == 1024
+    monkeypatch.setattr("rb2.skills.submissions.MAX_PUBLISHED_DESCRIPTION_CHARS", 500)
+    text = "---\ndescription: " + "x" * 501 + "\n---\n\nRead the diff.\n"
+    assert publishing_client.put("/api/skills/personal", json={"name": "review", "skill_md": text}).status_code == 200
+    answer = check_of(publishing_client, "review")
+    assert (answer["rule"], answer["max_description_chars"]) == ("description_too_long", 500)

@@ -25,6 +25,28 @@ export interface Submission {
     number: number
     kind: 'publish' | 'version' | 'remove'
     notes: string
+    /** When it was opened or last changed state; absent from an older server. */
+    updated_at?: string | null
+}
+
+/** The states in which a pull request is still open: a new Submit updates it. */
+export const OPEN_SUBMISSION_STATES: readonly Submission['state'][] = ['open', 'changes_requested', 'checks_failed']
+
+/** Why the server would refuse a Submit (`GET /api/skills/personal/publish/check`). */
+export type PublishRefusal = 'publishing_off' | 'not_found' | 'runs_code' | 'nothing_to_submit' | 'name_taken' | 'in_review' | 'merged' | 'not_publishable'
+
+/** Which rule of the company repos a `not_publishable` skill breaks. */
+export type PublishRule = 'description_too_long' | 'underscore' | 'double_hyphen' | 'reserved_word'
+
+/** What a Submit of one skill would open, or why it would be refused, with the server's reason. */
+export interface PublishCheck {
+    kind: 'publish' | 'version' | null
+    refusal: PublishRefusal | null
+    reason: string | null
+    /** For `not_publishable`: the rule it breaks; absent from an older server. */
+    rule?: PublishRule | null
+    /** The longest description the marketplace takes; absent from an older server. */
+    max_description_chars?: number | null
 }
 
 /** What the author of a company skill sees about it; anyone else's reads `published`. */
@@ -407,6 +429,11 @@ export class SkillsClient {
     /** Open the pull request for a personal skill, or a new version of the caller's company skill. */
     async publish(name: string, notes: string): Promise<Submission> {
         return (await this.postJson('/api/skills/personal/publish', { name, notes })).json() as Promise<Submission>
+    }
+
+    /** What a publish of `name` would open, or why it would be refused; opens nothing. */
+    async checkPublish(name: string): Promise<PublishCheck> {
+        return (await this.request(`/api/skills/personal/publish/check?name=${encodeURIComponent(name)}`)).json() as Promise<PublishCheck>
     }
 
     /** The author's working copy of a company skill: a personal skill of that name. */
