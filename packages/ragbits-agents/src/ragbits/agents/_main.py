@@ -896,15 +896,19 @@ class Agent(
 
             async def monitor() -> None:
                 tasks = [asyncio.create_task(consume_tool(tool)) for tool in tool_calls]
-                await asyncio.gather(*tasks)
-                await queue.put(None)
+                try:
+                    await asyncio.gather(*tasks)
+                finally:
+                    # Without the end marker the loop below would wait forever after a failed tool.
+                    await queue.put(None)
 
-            asyncio.create_task(monitor())
+            monitor_task = asyncio.create_task(monitor())
             while True:
                 item = await queue.get()
                 if item is None:
                     break
                 yield item
+            await monitor_task  # re-raises the error of a failed tool
 
         else:
             for tool_call in tool_calls:

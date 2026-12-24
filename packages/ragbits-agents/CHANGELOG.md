@@ -3,6 +3,7 @@
 ## Unreleased
 
 - added support for pydantic models as tool arguments
+- Fix agent runs waiting forever when a tool raises with `parallel_tool_calling=True` (#1008)
 - Fix tool-confirmation loop across conversation turns caused by LLM argument drift (#969). Adds `Agent.execute_tool_directly` and an `inject_tool_call` helper so chat layers can resume confirmed tools without re-prompting the LLM. `ConfirmationRequest` now carries `tool_call_id`.
 
 ## 1.6.2 (2026-03-26)
