@@ -69,7 +69,7 @@ def float_parser(value: str) -> float:
 
 def bool_parser(value: str) -> bool:
     """
-    Parses a string to a boolean.
+    Parses a string to a boolean, ignoring surrounding whitespace.
 
     Args:
         value: String to parse.
@@ -80,7 +80,7 @@ def bool_parser(value: str) -> bool:
     Raises:
         ResponseParsingError: If the string cannot be parsed as a boolean.
     """
-    value = value.lower()
+    value = value.strip().lower()
     if value in {"true", "1", "yes", "y", "TRUE", "YES"}:
         return True
     if value in {"false", "0", "no", "n", "FALSE", "NO"}:
