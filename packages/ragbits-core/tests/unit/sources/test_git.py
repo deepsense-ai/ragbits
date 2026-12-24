@@ -296,3 +296,20 @@ async def test_list_sources(git_mock: MagicMock):
         ),
     ]
     assert all(isinstance(source, GitSource) for source in result)
+
+
+async def test_list_sources_skips_git_directory(tmp_path: Path):
+    """Test that Git's own files are not listed next to the files of the repository"""
+    for name in ("README.md", ".gitignore", ".github/workflows/ci.yml", ".git/config", ".git/objects/pack/a.pack"):
+        file_path = tmp_path / name
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text("content")
+
+    with patch.object(GitSource, "_get_repo_dir", return_value=tmp_path), patch.object(GitSource, "_ensure_repo"):
+        result = await GitSource.list_sources(repo_url="https://github.com/user/repo.git")
+
+    assert {Path(source.file_path) for source in result} == {
+        Path("README.md"),
+        Path(".gitignore"),
+        Path(".github/workflows/ci.yml"),
+    }

@@ -43,7 +43,7 @@ class LocalFileSource(Source):
     @traceable
     async def list_sources(cls, path: Path, file_pattern: str = "*") -> Iterable[Self]:
         """
-        List all sources in the given directory, matching the file pattern.
+        List all files in the given directory, matching the file pattern.
 
         Args:
             path: The path to the directory.
@@ -52,7 +52,7 @@ class LocalFileSource(Source):
         Returns:
             The iterable of sources from the local file system.
         """
-        return [cls(path=file_path) for file_path in path.glob(file_pattern)]
+        return [cls(path=file_path) for file_path in path.glob(file_pattern) if file_path.is_file()]
 
     @classmethod
     @traceable
