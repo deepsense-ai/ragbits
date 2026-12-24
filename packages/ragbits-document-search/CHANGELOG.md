@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Handle explicit `top_n=0` and `score_threshold=0.0` in rerankers instead of treating `0` as unset.
 - Run local Unstructured partitioning in a worker thread so ingestion no longer blocks the event loop (#741)
 
 ## 1.6.2 (2026-03-26)

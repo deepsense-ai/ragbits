@@ -163,7 +163,7 @@ class InMemoryVectorStore(VectorStoreWithEmbedder[VectorStoreOptions]):
         if offset:
             entries = islice(entries, offset, None)
 
-        if limit:
+        if limit is not None:
             entries = islice(entries, limit)
 
         return list(entries)
