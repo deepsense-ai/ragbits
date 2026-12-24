@@ -1,4 +1,5 @@
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from pydantic import computed_field
@@ -196,6 +197,14 @@ async def test_remove(store: InMemoryVectorStore) -> None:
     await store.remove(ids_to_remove)
 
     assert len(await store.list()) == entry_number - 1
+
+
+async def test_remove_skips_missing_ids(store: InMemoryVectorStore) -> None:
+    entries = await store.list()
+
+    await store.remove([uuid4(), entries[0].id])
+
+    assert await store.list() == entries[1:]
 
 
 async def test_list_all(store: InMemoryVectorStore) -> None:
