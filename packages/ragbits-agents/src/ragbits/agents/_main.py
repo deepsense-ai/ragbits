@@ -517,7 +517,8 @@ class Agent(
         """
         Execute the core LLM loop with tool calls.
         """
-        llm_options = options.llm_options or self.llm.default_options
+        default_options = self.llm.default_options
+        llm_options = (default_options | options.llm_options) if options.llm_options else default_options
 
         prompt_with_history = self._get_prompt_with_history(input)
         tools_mapping = await self._get_all_tools()
@@ -774,7 +775,8 @@ class Agent(
             ),
         )
 
-        llm_options = options.llm_options or self.llm.default_options
+        default_options = self.llm.default_options
+        llm_options = (default_options | options.llm_options) if options.llm_options else default_options
 
         prompt_with_history = self._get_prompt_with_history(input)
         tools_mapping = await self._get_all_tools()
@@ -930,24 +932,29 @@ class Agent(
             raise AgentMaxTokensExceededError("total", options.max_total_tokens, usage.total_tokens)
         if options.max_prompt_tokens and usage.prompt_tokens > options.max_prompt_tokens:
             raise AgentMaxTokensExceededError("prompt", options.max_prompt_tokens, usage.prompt_tokens)
-        if options.max_completion_tokens and usage.completion_tokens > options.max_completion_tokens:
+        if options.max_completion_tokens and usage.completion_tokens >= options.max_completion_tokens:
             raise AgentMaxTokensExceededError("completion", options.max_completion_tokens, usage.completion_tokens)
 
     @staticmethod
     def _get_llm_options(
         llm_options: LLMClientOptionsT, options: AgentOptions[LLMClientOptionsT], usage: Usage
     ) -> LLMClientOptionsT:
-        actual_limits: list[int] = [
-            limit
-            for limit in (options.max_total_tokens, options.max_prompt_tokens, options.max_completion_tokens)
+        remaining_tokens: list[int] = [
+            limit - used
+            for limit, used in (
+                (options.max_total_tokens, usage.total_tokens),
+                (options.max_completion_tokens, usage.completion_tokens),
+            )
             if isinstance(limit, int)
         ]
 
-        if not actual_limits:
+        if not remaining_tokens:
             return llm_options
 
-        llm_options.max_tokens = min(actual_limits) - usage.total_tokens
-        return llm_options
+        if isinstance(llm_options.max_tokens, int):
+            remaining_tokens.append(llm_options.max_tokens)
+
+        return llm_options.model_copy(update={"max_tokens": min(remaining_tokens)})
 
     def _prepare_synthesized_prompt(
         self, input: PromptInputT
