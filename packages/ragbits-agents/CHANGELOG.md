@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix token limits in `AgentOptions`. They no longer cap other agents that share the LLM, send a negative `max_tokens` after a tool call, or replace a lower `max_tokens` set by the user.
 - added support for pydantic models as tool arguments
 - Fix tool-confirmation loop across conversation turns caused by LLM argument drift (#969). Adds `Agent.execute_tool_directly` and an `inject_tool_call` helper so chat layers can resume confirmed tools without re-prompting the LLM. `ConfirmationRequest` now carries `tool_call_id`.
 
