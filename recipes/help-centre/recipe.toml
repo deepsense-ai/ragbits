@@ -1,0 +1,22 @@
+id = "help-centre"
+title = "Help centre"
+goal = "Answer customer questions from your own FAQ, name the entry used, and say when it has no answer."
+order = 20
+frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
+dependencies = []
+extensions = []
+explain = [
+    "Answers from an FAQ file you edit.",
+    "Names the entry, or says it has no answer.",
+    "Needs an API key for real answers.",
+]
+outfit = "support"
+
+[welcome]
+title = "How can we help?"
+message = "Ask about orders, delivery, returns or your account. Answers come from the help centre and name the entry they use."
+conversation_starters = [
+    "How long do I have to return something?",
+    "When will my order arrive?",
+    "Can I pay by invoice?",
+]

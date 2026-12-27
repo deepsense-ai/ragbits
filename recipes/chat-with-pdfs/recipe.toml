@@ -1,0 +1,22 @@
+id = "chat-with-pdfs"
+title = "Chat with PDFs"
+goal = "Attach PDFs to a message, then ask about them for the rest of the conversation."
+order = 10
+frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
+dependencies = []
+extensions = []
+explain = [
+    "Attach PDFs in the chat and ask about them.",
+    "They stay in that conversation: no index.",
+    "Needs an API key for a model that reads PDFs.",
+]
+outfit = "reader"
+
+[welcome]
+title = "Ask about a PDF"
+message = "Attach PDFs with the button in the composer, then ask about them. They stay readable in this conversation only."
+conversation_starters = [
+    "Summarise the attached PDF in five bullet points.",
+    "List every date and amount in the attached PDF, with page numbers.",
+    "Compare the attached PDFs. Where do they disagree?",
+]
