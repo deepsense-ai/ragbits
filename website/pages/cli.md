@@ -14,7 +14,7 @@ lede: Every <code>ragbits</code> command and flag, grouped by what you use it fo
 
 | Command | Flags | What it does |
 | --- | --- | --- |
-| `ragbits init`<br>alias `ragbits new` | `--name <NAME>`<br>`--framework <ID>`<br>`--dir <DIR>`<br>`--extensions <LIST>` | Creates a sample project: files from templates, the coding-agent skills, `uv sync` and a `.ragbits/config.toml`. With no flags it asks its questions interactively. With `--name` and `--framework` (`pydantic_ai`, `claude_agent` or `openai_agents`) it runs without prompts; both are required together. `--dir` defaults to `./<NAME>`. `--extensions` is a comma-separated list from `feedback`, `search`, `shares`, `bugreports`, `onboarding`. |
+| `ragbits init`<br>alias `ragbits new` | `--name <NAME>`<br>`--framework <ID>`<br>`--dir <DIR>`<br>`--extensions <LIST>`<br>`--recipes <LIST>` | Creates a sample project: files from templates, the coding-agent skills, `uv sync` and a `.ragbits/config.toml`. With no flags it asks its questions interactively. With `--name` and `--framework` (`pydantic_ai`, `claude_agent` or `openai_agents`) it runs without prompts; both are required together. `--dir` defaults to `./<NAME>`. `--extensions` is a comma-separated list from `feedback`, `search`, `shares`, `bugreports`, `onboarding`. `--recipes` is a comma-separated list of [recipes](#recipes). |
 | `ragbits dev` | `--tool <TOOL>` | Refreshes the skills in the project directory and opens a coding agent there with a starting prompt. `--tool` is `claude`, `codex` or `pi`. The default is the first one found on `PATH`. |
 | `ragbits skills` | `--path <DIR>`<br>`--tool <TOOL>` | Adds the [agent skills](skills.html) and the guidance block in `CLAUDE.md` or `AGENTS.md` to an existing project. `--path` defaults to the working directory. `--tool` is `claude`, `codex`, `pi` or `all` (the default). |
 
@@ -51,6 +51,18 @@ ragbits up
 `ragbits init` writes the project's `.env` from `.env.example`, and for Claude Code a `.claude/settings.json` that accepts edits and allows `uv` and `ragbits` commands; an existing file of either name is kept. For a first Pydantic AI turn, add `PYDANTIC_AI_MODEL=test` to `.env` for an offline reply or set `OPENAI_API_KEY` for the default model. Remove the generated `RAGBITS_AUTH_DISABLED=1` before exposing the app to others.
 
 `ragbits init` refuses a directory that already has a `pyproject.toml` or a `server.py`. It takes its Python packages from the site the installer came from; `RAGBITS_DIST_URL` names another site. [Tutorial: your first agent](tutorial-first-agent.html) walks through what it creates.
+
+### Recipes {#recipes}
+
+A recipe adds one ability to a new project, such as reading attached PDFs or answering from an FAQ. Pick them in the installer, in the wizard or with `--recipes`, which needs `--name` and `--framework`:
+
+```bash
+ragbits init --name helpdesk --framework pydantic_ai --recipes chat-with-pdfs,help-centre
+```
+
+Each recipe becomes a module in the project's `recipes/`, which you can edit like the rest of your code. An unknown id prints the recipes on offer. A recipe that does not support the framework or needs a newer Ragbits is refused, and then no project is written.
+
+Recipes are published between releases, so `ragbits init` downloads them from `<site>/recipes/v1` and [checks them](operate.html#checksums). `RAGBITS_RECIPES_URL` replaces that whole address: use HTTPS, or HTTP on this machine. Redirects are not followed. In a ragbits source checkout they come from its `recipes/` directory instead. With `--name` and `--framework` but no `--recipes`, nothing is downloaded for recipes.
 
 ## Running
 
@@ -131,6 +143,7 @@ A remote must be `https://` unless its entry says `insecure = true`. With `--rem
 | `RAGBITS_REMOTE` | The remote a command acts on when it carries no `--remote` value. |
 | `RAGBITS_CONSOLE_PASSWORD` | The password for `ragbits login --local`, for a script with no terminal. |
 | `RAGBITS_DIST_URL` | The site `ragbits init` takes packages from, instead of the one the installer recorded. |
+| `RAGBITS_RECIPES_URL` | The address `ragbits init` downloads [recipes](#recipes) from, instead of `<site>/recipes/v1`. |
 
 ## Python entry points
 

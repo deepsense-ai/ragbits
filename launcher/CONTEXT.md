@@ -36,6 +36,13 @@ What `ragbits init` writes: a main file, an agent, `.env.example`, a `pyproject.
 sources point at a checkout or the wheel index, the skills, and `.ragbits/config.toml`.
 _Avoid_: template project, starter (bare)
 
+**Recipe**:
+One ability a new project can start with, such as answering from an FAQ, picked in the installer or with
+`ragbits init --recipes`. It adds one module and its data to the project's `recipes/`, which is then the
+project's own code. Its source is `recipes/<id>/`; the site publishes it between releases under
+`/recipes/v1/`, and `requires` names the oldest Ragbits version that can use it.
+_Avoid_: template, plugin, extension (a package that is installed), example
+
 **Project directory**:
 The nearest ancestor of the working directory holding `ragbits.toml`, `pyproject.toml`, `server.py`,
 `.ragbits/`, `Cargo.toml` or `.git`. Its `ragbits.toml` is the configuration file when `RAGBITS_CONFIG`

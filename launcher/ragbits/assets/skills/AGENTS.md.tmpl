@@ -27,6 +27,10 @@ user asks for into a running app.
 - `extensions/` — one file per configured extension, each binding `extension = <factory>(...)`;
   `server.py` loads them all with `rb2.load_extensions(extensions)`. Configuring a feature is
   adding a file here, not editing `server.py`.
+- `recipes/` — only in a project started with recipes (`ragbits init --recipes`): one module per
+  ability, with its instructions, tools and data in `<module>_data/`. `recipes/__init__.py` adds
+  them to the agent. They are this project's code: change what a recipe does by editing its module,
+  not by copying it into `agent.py`, and remove one by deleting its module and data.
 - `.env` — model credentials and per-machine overrides of `config.py` fields (never commit it).
 
 ## The contract you are writing against

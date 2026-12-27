@@ -426,6 +426,40 @@ pub mod tests {
         assert_eq!(picked[0].id, "help-centre");
     }
 
+    /// The two halves of the format: what `bin/recipe_files.py` writes, read by this launcher.
+    #[tokio::test]
+    async fn what_the_site_builder_writes_is_accepted() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let out = tempfile::tempdir().unwrap();
+        let v1 = out.path().join("v1");
+        // The builder needs tomllib: Python 3.11, from the system or through uv.
+        let uv = ["uv", "run", "--no-project", "--python", "3.12", "python"];
+        let built = [&["python3"][..], &uv[..]].iter().any(|python| {
+            std::process::Command::new(python[0])
+                .args(&python[1..])
+                .arg(repo.join("bin/recipe_files.py"))
+                .args(["--out".as_ref(), v1.as_os_str()])
+                .output()
+                .is_ok_and(|done| done.status.success())
+        });
+        assert!(built, "bin/recipe_files.py failed, or neither Python 3.11 nor uv is installed");
+        let files: Files = fs::read_dir(&v1)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|e| (e.file_name().into_string().unwrap(), fs::read(e.path()).unwrap()))
+            .collect();
+
+        let Source::Site(site, listed) = Catalog::site(&serve(files).await).await.unwrap().0 else {
+            unreachable!()
+        };
+        let shipped = shipped_recipes();
+        assert_eq!(listed.len(), shipped.len());
+        for (entry, source) in listed.iter().zip(&shipped) {
+            let recipe = site.recipe(entry).await.unwrap();
+            assert_eq!((&recipe.id, &recipe.files), (&source.id, &source.files));
+        }
+    }
+
     #[tokio::test]
     async fn bytes_that_are_not_the_listed_ones_are_refused() {
         let recipe = published().to_string();

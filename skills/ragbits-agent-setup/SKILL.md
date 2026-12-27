@@ -24,6 +24,7 @@ What `ragbits init` leaves, and where a change goes:
 | `server.py` | the app, the web channel, uploads, the registered agent. With the Claude Agent SDK there is no `agent.py`: the system prompt and the tools are on the adapter here |
 | `config.py` | every value the project reads (model, welcome text, starter prompts), each with its default |
 | `extensions/` | one file per configured extension |
+| `recipes/` (only with `--recipes`) | one module per picked recipe: its instructions, tools and data. `recipes/__init__.py` adds them to the agent. Edit the module to change the ability; delete it and its data to remove it |
 | `.env` | the model key and per-machine overrides. `ragbits up` refuses to start without the file |
 
 By hand, a project depends on `rb2` plus one adapter distribution

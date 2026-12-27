@@ -225,7 +225,8 @@ code that runs on the user's machine, trusted exactly as far as the site and its
 
 **Website** (`bin/build_website.py`)
 
-- Publishes `recipes/v1/` as above, from this directory, and keeps the recipe files an older index may still name.
+- `bin/recipe_files.py` writes `recipes/v1/` as above, from this directory. ragbits.dev gets it from the deployment
+  workflow, which never removes a published recipe file (`deploy/site/README.md`).
 - Writes `recipe-<id>.html` from the `doc` layout, with `Recipe` as the eyebrow. Lists recipes in
   `order` in the sidebar, adds Previous / Next, and rebuilds when a file here changes.
 - Escapes included files as code. Does not run Markdown on them.
