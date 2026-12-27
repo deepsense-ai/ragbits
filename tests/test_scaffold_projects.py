@@ -530,8 +530,11 @@ def test_offline_a_help_centre_question_searches_the_faq(picked, tmp_path):
     assert [(c["name"], json.loads(c["args"])) for c in calls] == [
         ("search_help_centre", {"query": returns.removeprefix("TURN ")})
     ]
-    assert "within 30 days of delivery" in calls[0]["result"]
-    assert "Demo reply" in text and "within 30 days of delivery" in text and "No model is connected" in text
+    # From the project's own file: rewording an entry must not stop a recipe from being published.
+    faq = (project / "recipes/help_centre_data/faq.md").read_text(encoding="utf-8")
+    found = faq.partition("\n## Returns\n")[2].strip().splitlines()[0]
+    assert found and found in calls[0]["result"]
+    assert "Demo reply" in text and found in text and "No model is connected" in text
     text, _ = reply(result[unknown])
     assert "Demo reply" in text and "Nothing matches" in text
 
