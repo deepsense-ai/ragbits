@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 1.6.3 (2026-12-27)
+
+- ragbits-core updated to version v1.6.3
+
+- ragbits-document-search updated to version v1.6.3
+
+- ragbits-chat updated to version v1.6.3
+
+- ragbits-guardrails updated to version v1.6.3
+
+- ragbits-evaluate updated to version v1.6.3
+
+- ragbits-agents updated to version v1.6.3
+
+- ragbits-cli updated to version v1.6.3
+
 ## 1.6.2 (2026-03-26)
 
 - ragbits-chat updated to version v1.6.2

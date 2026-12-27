@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.6.3 (2026-12-27)
+
+- ragbits-core updated to version v1.6.3
+
 - Allow openai 2.x in the `openai` extra. openai 1.x held litellm back to versions with known critical vulnerabilities.
 - added support for pydantic models as tool arguments
 - Fix tool-confirmation loop across conversation turns caused by LLM argument drift (#969). Adds `Agent.execute_tool_directly` and an `inject_tool_call` helper so chat layers can resume confirmed tools without re-prompting the LLM. `ConfirmationRequest` now carries `tool_call_id`.
