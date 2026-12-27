@@ -62,7 +62,7 @@ def stage(site: Path, dest: Path, revision: str) -> None:
     wheels = write_index(public, list((site / "wheels").glob("*.whl")))
     (public / "extensions.json").write_text(json.dumps({"extensions": catalog(wheels)}, indent=2) + "\n")
     # Keep ignored files, developer credentials and unrelated sources out of the upload.
-    paths = ["website", "skills", "contract", "bin/build_website.py", "deploy/site"]
+    paths = ["website", "skills", "contract", "recipes", "bin/build_website.py", "deploy/site"]
     for name in subprocess.check_output(["git", "ls-files", "-z", "--", *paths], cwd=REPO, text=True).split("\0"):
         if not name:
             continue

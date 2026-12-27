@@ -83,6 +83,34 @@ download_release .
                 self.assertIn(f"{home}/.local/bin/ragbits", result.stdout)
                 self.assertEqual(os.listdir(home), [])
 
+    def test_recipes_come_from_the_installed_release(self):
+        template = (release_site.ROOT / "website/init").read_text().replace("@DIST_URL@", release_site.ORIGIN)
+        script = template.replace("@ARTIFACT_SOURCE@", "github").removesuffix('main "$@"\n')
+        script += r"""
+curl() {
+  case "$*" in
+    *" https://ragbits.dev/version") echo 2.0.0rc3 ;;
+    *" https://ragbits.dev/versions/v2.0.0rc3/recipes.txt") echo "demo|pydantic_ai|reader|Demo|A|B" ;;
+    *) return 7 ;;
+  esac
+}
+main
+"""
+        with tempfile.TemporaryDirectory() as home:
+            env = {"HOME": home, "PATH": "/usr/bin:/bin", "RAGBITS_INIT_PLAIN": "1", "RAGBITS_INIT_NO_AGENT": "1"}
+            env["RAGBITS_INIT_FRAMEWORK"] = "pydantic_ai"
+            for recipes, expected in [("demo", "the installer failed"), ("other", "this release has: demo")]:
+                result = subprocess.run(
+                    ["bash", "-s"],
+                    input=script,
+                    cwd=home,
+                    env=env | {"RAGBITS_INIT_RECIPES": recipes},
+                    capture_output=True,
+                    text=True,
+                    start_new_session=True,
+                )
+                self.assertIn(expected, result.stderr)
+
     def test_only_matching_pypi_wheels(self):
         file = "rb2-2.0.0-py3-none-any.whl"
         wheel = dict(

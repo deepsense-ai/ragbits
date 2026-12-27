@@ -52,7 +52,7 @@ Set them for `bash`, not for `curl`: `curl -fsSL <site>/init | UV_NO_MODIFY_PATH
 
 ### How downloads are checked {#checksums}
 
-The script asks `<site>/version` for the current release, downloads the CLI and the chat UI from [GitHub Releases](https://github.com/deepsense-ai/ragbits/releases), and compares their SHA-256 with `<site>/versions/v<version>/SHA256SUMS`. On a mismatch it stops before it replaces anything. A new project's lockfile pins the SHA-256 of every Python package.
+The script asks `<site>/version` for the current release, downloads the CLI and the chat UI from [GitHub Releases](https://github.com/deepsense-ai/ragbits/releases), and compares their SHA-256 with `<site>/versions/v<version>/SHA256SUMS`. On a mismatch it stops before it replaces anything. The recipes it offers are listed in `recipes.txt` beside that file; the recipes themselves are part of the CLI. A new project's lockfile pins the SHA-256 of every Python package.
 
 This catches a corrupted download, and a release file changed on GitHub after the site published its checksum. It does not protect you if this site is compromised, because the script and the checksums both come from there, or if a release was malicious when it was published. The files carry no publisher signature, and the macOS binaries are not notarized. uv's installer is outside this check: it is fetched from `astral.sh` over HTTPS, and verifies its own download only where `sha256sum` exists.
 
