@@ -443,6 +443,7 @@ resolve_release() {
   version=$(curl -q --proto "$PROTO" --tlsv1.2 -fsSL --max-time 20 --retry 2 \
     "$DIST_URL/version") || die "could not fetch the current ragbits version"
   [[ "$version" =~ ^2\.[0-9]+\.[0-9]+(rc[0-9]+)?$ ]] || die "invalid ragbits version"
+  RELEASE=$version
   RELEASE_URL="https://github.com/deepsense-ai/ragbits/releases/download/v$version"
   DIST_URL="$DIST_URL/versions/v$version"
 }
@@ -512,6 +513,7 @@ main() {
   ARTIFACT_SOURCE="@ARTIFACT_SOURCE@"
   DIST_URL="${RAGBITS_DIST_URL:-@DIST_URL@}"
   DIST_URL="${DIST_URL%/}"
+  RECIPES_URL="$DIST_URL/recipes/v1"
   BIN_DIR="${RAGBITS_INSTALL_DIR:-$HOME/.local/bin}"
   NO_AGENT="${RAGBITS_INIT_NO_AGENT:-}"
   case "$DIST_URL" in
@@ -544,7 +546,7 @@ main() {
   announce 0
   if [ "$FANCY" = 1 ]; then ui_begin; fi
 
-  # Before the questions: the recipes on offer are those of the release that will be installed.
+  # Before the questions: which recipes can be offered depends on the release that will be installed.
   resolve_release
   preflight
   run_step 1 "installing the CLI and the chat UI" install_artifacts || die "the installer failed"
@@ -785,17 +787,27 @@ extension_screen() {
   done
 }
 
-# The recipes of the release being installed, from the site: id|frameworks|outfit|title|line|line...
-# (bin/build_website.py writes the file from recipes/*/recipe.toml). A release without the file has
-# none. This is text from the network that ends up on a terminal: keep printable ASCII, cut to size.
+# A version as text that sorts by age, a release after its candidates.
+version_key() {
+  local version=$1 minor patch candidate=99999
+  case "$version" in *rc*) candidate=${version#*rc} version=${version%rc*} ;; esac
+  version=${version#2.} minor=${version%%.*} patch=${version##*.}
+  printf '%05d.%05d.%05d' "$((10#$minor))" "$((10#$patch))" "$((10#$candidate))"
+}
+
+# The recipes on the site: id|requires|frameworks|outfit|title|line|line... (bin/recipe_files.py writes
+# the file). They are published apart from releases, so skip what needs a newer one than this. The text
+# comes from the network and ends up on a terminal: keep printable ASCII, cut to size.
 load_recipes() {
-  local id frameworks outfit title lines list
+  local id requires frameworks outfit title lines list
   R_ID=() R_FRAMEWORKS=() R_OUTFIT=() R_TITLE=() R_LINES=() R_ON=()
-  list=$(curl -q --proto "$PROTO" --tlsv1.2 -fsSL --max-time 10 "$DIST_URL/recipes.txt" 2>/dev/null |
+  list=$(curl -q --proto "$PROTO" --tlsv1.2 -fsSL --max-time 10 "$RECIPES_URL/recipes.txt" 2>/dev/null |
     LC_ALL=C tr -cd '\n -~' | head -n 50) || return 1
-  while IFS='|' read -r id frameworks outfit title lines; do
+  while IFS='|' read -r id requires frameworks outfit title lines; do
     case "$id" in "" | *[!a-z0-9-]*) continue ;; esac
-    [ -n "$title" ] || continue
+    [[ -n "$title" && "$requires" =~ ^2\.[0-9]{1,5}\.[0-9]{1,5}(rc[0-9]{1,5})?$ ]] || continue
+    # The files beside a local site have no release number, and come from one checkout.
+    if [ -n "${RELEASE:-}" ] && [[ "$(version_key "$requires")" > "$(version_key "$RELEASE")" ]]; then continue; fi
     R_ID[${#R_ID[@]}]=$id R_FRAMEWORKS[${#R_FRAMEWORKS[@]}]=$frameworks R_OUTFIT[${#R_OUTFIT[@]}]=$outfit
     R_TITLE[${#R_TITLE[@]}]=${title:0:22} R_LINES[${#R_LINES[@]}]=$lines R_ON[${#R_ON[@]}]=0
   done <<< "$list"
@@ -890,7 +902,7 @@ choose_recipes() {
   RECIPES=${RAGBITS_INIT_RECIPES:-}
   if [ -z "$RECIPES" ] && { [ "$FANCY" = 0 ] || [ -n "${RAGBITS_INIT_RECIPES+x}" ]; }; then return 0; fi
   if ! load_recipes; then
-    [ -z "$RECIPES" ] || die "no recipe list for this release at $DIST_URL/recipes.txt"
+    [ -z "$RECIPES" ] || die "no recipe list at $RECIPES_URL/recipes.txt"
     return 0
   fi
   if [ -z "$RECIPES" ] && [ "${#R_ID[@]}" -gt 0 ]; then recipe_screen; fi
@@ -898,7 +910,7 @@ choose_recipes() {
   while [ -n "$remaining" ]; do
     id=${remaining%%,*} i=0
     while [ "$i" -lt "${#R_ID[@]}" ] && [ "${R_ID[$i]}" != "$id" ]; do i=$((i + 1)); done
-    [ "$i" -lt "${#R_ID[@]}" ] || die "unknown recipe in RAGBITS_INIT_RECIPES (this release has: ${R_ID[*]:-none})"
+    [ "$i" -lt "${#R_ID[@]}" ] || die "unknown recipe in RAGBITS_INIT_RECIPES (on offer for this release: ${R_ID[*]:-none})"
     recipe_fits "$i" || die "the recipe $id $REPLY, not $FRAMEWORK (set RAGBITS_INIT_FRAMEWORK)"
     if [ "$remaining" = "$id" ]; then break; fi
     remaining=${remaining#*,}

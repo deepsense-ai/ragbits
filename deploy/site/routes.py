@@ -55,7 +55,10 @@ def promote(live, project, revision, version, digest):
                 }
             )
         rules.append({"priority": 10, "matchRules": [{"prefixMatch": "/versions/"}], "service": backend})
-    if sorted(r["priority"] for r in rules) != list(range(1, 11)):
+    # Recipes are published apart from releases, so no promotion or rollback may move them.
+    if len(rules) == 10:
+        rules.append({"priority": 11, "matchRules": [{"prefixMatch": "/recipes/"}], "service": backend})
+    if sorted(r["priority"] for r in rules) != list(range(1, 12)):
         raise ValueError("Review unexpected route rules before switching")
     for rule in rules:
         if rule["priority"] in (2, 3, 4):
@@ -73,6 +76,8 @@ def promote(live, project, revision, version, digest):
         "/simple/rb2/": prefix + "/simple/rb2/index.html",
         base + "/simple/rb2/": base + "/simple/rb2/index.html",
         base + "/SHA256SUMS": base + "/SHA256SUMS",
+        "/recipes/v1/index.json": "/recipes/v1/index.json",
+        "/recipes/v1/recipes.txt": "/recipes/v1/recipes.txt",
     }
     live["tests"] = [
         {"host": "ragbits.dev", "path": path, "service": backend}

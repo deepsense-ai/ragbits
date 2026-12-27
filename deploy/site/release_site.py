@@ -110,9 +110,7 @@ def render(source, out, tag, revision, assets):
     (out / "SHA256SUMS").write_text("".join(f"{assets[name]}  {name}\n" for name in files))
     snapshot = out / "versions" / tag
     shutil.copytree(index, snapshot / "simple")
-    # The build writes recipes.txt from the tag's recipes. Older tags have none, and the installer copes.
-    (out / "recipes.txt").touch()
-    for name in ("SHA256SUMS", "extensions.json", "recipes.txt"):
+    for name in ("SHA256SUMS", "extensions.json"):
         shutil.copyfile(out / name, snapshot / name)
     print(f"{tag} ({revision}): {pages} pages, {len(names)} packages, {wheels} PyPI wheels, {len(files)} GitHub assets")
 
@@ -130,9 +128,6 @@ def main():
     git = ["git", "-C", str(args.repo), "rev-parse", "--verify", f"refs/tags/{args.tag}^{{commit}}"]
     revision = subprocess.check_output(git, text=True).strip()
     assets = github_assets(args.tag, revision)
-    # Older tags have no recipes, and git archive refuses a path that is not there.
-    listing = ["git", "-C", args.repo, "ls-tree", "--name-only", revision, "recipes"]
-    recipes = subprocess.check_output(listing, text=True).split()
     # Export the selected tag without local build products or credentials.
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "src"
@@ -153,7 +148,6 @@ def main():
                     "channels",
                     "extensions",
                     "pyproject.toml",
-                    *recipes,
                 ],
                 stdout=archive,
                 check=True,

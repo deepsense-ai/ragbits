@@ -8,6 +8,7 @@ load each SKILL.md.
 Run `curl -fsSL <site>/init | bash` for guided setup or append `-s -- --install-only`
 to Bash for just the tools.
 
+- `/recipes/v1/` is built from `recipes/`, so an edited recipe is offered on the next request.
 - `/init` is `website/init` with `@DIST_URL@` replaced by the request origin.
 - `/cli/`, `/chat/`, `/wheels/`, `/simple/` and `/extensions.json` come from the artifacts directory
   (`dist/site/public`), which `mise run site:build` fills. Without it they answer 404, and the

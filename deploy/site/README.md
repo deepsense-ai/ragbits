@@ -45,6 +45,53 @@ repository, deployment workflow, environment and approved refs. The account need
 backend bucket, list, create, read and update object metadata in the release bucket, validate
 and update the URL map, poll global operations and invalidate the CDN cache.
 
+### Publish, fix or withdraw a recipe
+
+Recipes are served at `/recipes/v1/`, outside the release directories, so they change without a
+release and no site promotion or rollback touches them. `v1` is the version of the format.
+
+1. Change `recipes/<id>/` following `recipes/README.md`, and merge it. A new recipe is a new folder, a
+   fix is an edit, and a withdrawal deletes the folder. `requires` is the oldest Ragbits version that can
+   run the recipe. Only one version of a recipe is on offer: raising `requires` hides it from older ones.
+2. Preview. This builds the files, scans them and runs every recipe offline with the packages of the
+   release that ragbits.dev serves. Review the `ragbits-recipes` artifact and the digest in the summary.
+3. Publish the same commit with that digest.
+
+```sh
+gh workflow run deploy-docs.yml --ref v2 -f publish=recipes
+gh workflow run deploy-docs.yml --ref v2 -f publish=recipes -f manifest_sha256="$DIGEST"
+```
+
+**Publish the recipes again after promoting every release.** A recipe that needs a newer release than the
+one ragbits.dev serves is left out of both lists, because it could not be checked. The promotion does not
+change the lists, so such a recipe appears only with the next publishing. The lists may be empty: with
+2.0.0rc2, which has no `ragbits init --recipes`, they are, and the installer shows no recipe screen. The
+installer and the launcher also compare `requires` themselves, so a list that is ahead of the installed
+release does no harm.
+
+To roll back, revert the commit and publish again. Recipe files are named after their content and are
+never removed or replaced, so the old one is still there and only `index.json` and `recipes.txt`
+change. A withdrawn recipe is no longer offered, but its file can still be downloaded by its full
+name. If one must disappear, for example because it holds a secret, delete the object by hand and
+invalidate its path. Projects already created from a recipe are not changed.
+
+The first time, promote the site once with this version of `routes.py`, which adds the `/recipes/`
+route. The deployment account must also be allowed to replace the two lists, which in Cloud Storage
+needs `storage.objects.delete`. Grant it only for `recipes/v1/index.json` and `recipes/v1/recipes.txt`
+with an IAM condition on the object name. Until then publishing fails before the lists change.
+
+The lists are uploaded with a lifetime of 60 seconds and the recipe files with a year. The backend's
+`FORCE_CACHE_ALL` mode overrides both: everything is kept for 300 seconds at the edge and 60 seconds
+by clients. Publishing therefore invalidates `/recipes/v1/*`, and a client may see the old list
+for another minute.
+
+Check recipes locally against a release, with its tag fetched:
+
+```sh
+uv run --no-project --python 3.12 python bin/recipe_files.py --release "$VERSION" --out dist/recipes
+deploy/site/check_recipes.sh dist/recipes "$VERSION"
+```
+
 ### Check the public site
 
 After each promotion, `check-site.yml` follows the released README on Linux and macOS against
