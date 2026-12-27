@@ -22,6 +22,88 @@ The installer puts the `ragbits` binary in `~/.local/bin` (`RAGBITS_INSTALL_DIR`
 
 The CLI and Python packages are installed separately. To create a new project with `rb2` and `rb2-adapters-pydantic`, run `ragbits init --name helpdesk --framework pydantic_ai`. For an offline first turn, add `PYDANTIC_AI_MODEL=test` to `helpdesk/.env`. To use the default OpenAI model instead, set `OPENAI_API_KEY` there and leave the model override commented out.
 
+### What the installer does {#installer}
+
+To read the script before you run it, save it first. The steps are all in this one file, except what uv's own installer and the downloaded `ragbits` binary do.
+
+```bash
+curl -fsSL <site>/init -o ragbits-init.sh
+less ragbits-init.sh
+bash ragbits-init.sh --install-only
+```
+
+It never calls `sudo`, and it lists what it will install before it writes anything. With `--install-only` it installs the tools and stops. Without the flag it also creates a project in the current directory, or in the one you choose, and downloads the project's Python packages. At a terminal it then opens a coding agent. The drawn menu asks which one. With `RAGBITS_INIT_PLAIN=1`, or in a terminal that cannot show the menu, it opens the first it finds of Claude Code (if signed in), Codex and pi, without asking. `RAGBITS_INIT_NO_AGENT=1` prevents that.
+
+| Path | Written when |
+| --- | --- |
+| `~/.local/bin/ragbits` | Always, replacing an earlier one. `RAGBITS_INSTALL_DIR` names another directory. |
+| `~/.local/share/ragbits/` | Always. `chat/` is the chat UI, replaced on each run, and `dist-url` records the release site. `XDG_DATA_HOME` replaces `~/.local/share`. |
+| `~/.local/bin/uv`, `~/.local/bin/uvx`, `~/.config/uv/uv-receipt.json` | `uv` is missing. The script downloads and runs [uv's installer](https://docs.astral.sh/uv/reference/installer/), which picks these paths. It uses `XDG_BIN_HOME`, then `$XDG_DATA_HOME/../bin`, for the programs and `XDG_CONFIG_HOME` for the receipt when they are set. |
+| `.profile`, `.bashrc`, `.bash_profile`, `.bash_login`, `.zshrc` or `.zshenv`, `~/.config/fish/conf.d/uv.env.fish`, and `env` and `env.fish` beside `uv` | uv's installer ran and its directory was not on your PATH. It adds a line that loads `env` to the shell files you have, and creates `.profile`, `.zshrc` and the fish file if they are missing. The script puts `~/.local/bin` on its own PATH first, so this normally happens only when `XDG_BIN_HOME` or `XDG_DATA_HOME` is set. |
+| The project directory | Without `--install-only`. A new project gets its source files, `.env`, `.ragbits/`, `.venv/`, `uv.lock`, `CLAUDE.md`, `AGENTS.md`, and skills under `.claude/`, `.agents/` and `.pi/`. In an existing project only the guidance, the skills and a missing `.claude/settings.json` are written. That settings file lets Claude Code edit files and run `uv` and `ragbits` commands in the project without asking. |
+| `~/.cache/uv`, `~/.local/share/uv` | A project was created. uv caches the packages, and downloads Python if you have no suitable version. |
+
+The script downloads to a temporary directory and deletes it. Two variables limit what happens with uv:
+
+- `UV_NO_MODIFY_PATH=1` stops uv's installer from editing shell files.
+- `RAGBITS_NO_UV=1` skips uv's installer. Creating a project then needs a `uv` you installed yourself.
+
+Set them for `bash`, not for `curl`: `curl -fsSL <site>/init | UV_NO_MODIFY_PATH=1 bash -s -- --install-only`.
+
+### How downloads are checked {#checksums}
+
+The script asks `<site>/version` for the current release, downloads the CLI and the chat UI from [GitHub Releases](https://github.com/deepsense-ai/ragbits/releases), and compares their SHA-256 with `<site>/versions/v<version>/SHA256SUMS`. On a mismatch it stops before it replaces anything. A new project's lockfile pins the SHA-256 of every Python package.
+
+This catches a corrupted download, and a release file changed on GitHub after the site published its checksum. It does not protect you if this site is compromised, because the script and the checksums both come from there, or if a release was malicious when it was published. The files carry no publisher signature, and the macOS binaries are not notarized. uv's installer is outside this check: it is fetched from `astral.sh` over HTTPS, and verifies its own download only where `sha256sum` exists.
+
+### Install by hand {#manual-install}
+
+This does the same as `--install-only` without running the script. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) yourself first. Set `platform` to `macos-aarch64`, `macos-x86_64`, `linux-aarch64` or `linux-x86_64`, then run this in an empty directory. On Linux, use `sha256sum` in place of `shasum -a 256`.
+
+```bash
+version=$(curl -fsSL <site>/version)
+platform=macos-aarch64
+release="https://github.com/deepsense-ai/ragbits/releases/download/v$version"
+curl -fsSLO "$release/ragbits-$platform"
+curl -fsSLO "$release/chat.tar.gz"
+curl -fsSLO "$release/SHA256SUMS"
+grep -E " (ragbits-$platform|chat.tar.gz)$" SHA256SUMS | shasum -a 256 -c -
+```
+
+Continue only if both files report `OK`. For a second source, compare the hashes with `<site>/versions/v<version>/SHA256SUMS`.
+
+```bash
+mkdir -p ~/.local/bin ~/.local/share/ragbits
+install -m 755 "ragbits-$platform" ~/.local/bin/ragbits
+rm -rf ~/.local/share/ragbits/chat
+mkdir ~/.local/share/ragbits/chat
+tar -xzf chat.tar.gz -C ~/.local/share/ragbits/chat
+echo "<site>/versions/v$version" > ~/.local/share/ragbits/dist-url
+```
+
+The last file tells `ragbits init` where to find the matching Python packages. If `ragbits` is not found, add `~/.local/bin` to your PATH.
+
+### Uninstall {#uninstall}
+
+Run `ragbits down` in each project that runs in the background, then remove the CLI and the chat UI. If you set `RAGBITS_INSTALL_DIR` or the `XDG_` variables above, adjust the paths here and below.
+
+```bash
+rm -f ~/.local/bin/ragbits
+rm -rf ~/.local/share/ragbits
+```
+
+Your projects stay. Each one, with its conversations and accounts in `.ragbits/`, goes when you delete its directory.
+
+Other tools may use uv, so remove it only if nothing else needs it. The first line empties its cache, and the second deletes the Python versions and tools it installed, including those that other projects use.
+
+```bash
+uv cache clean
+rm -rf "$(uv python dir)" "$(uv tool dir)"
+rm -f ~/.local/bin/uv ~/.local/bin/uvx ~/.config/uv/uv-receipt.json
+```
+
+If uv's installer edited your shell files, also delete the line ending in `/env"` from each, and `~/.config/fish/conf.d/uv.env.fish`. Then delete `env` and `env.fish` beside `uv`, unless another tool's installer uses them.
+
 ### Upgrade an existing deployment for extension UIs {#extension-upgrades}
 
 The project’s Python server, the chat files and the launcher binary can come from different releases. Update all three once to versions that support runtime loading.
