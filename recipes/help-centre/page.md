@@ -19,7 +19,7 @@ ragbits up
 
 Ask "How long do I have to return something?", then something the FAQ does not cover, such as "Do you have a shop in Oslo?". Open the tool call in the chat to see which entries came back.
 
-To try it without a key, use Pydantic AI and add `PYDANTIC_AI_MODEL=test` to `.env`. The test model calls the search with a made-up query, so it finds nothing and shows the list of entries.
+To try it without a key, use Pydantic AI and add `PYDANTIC_AI_MODEL=test` to `.env`. A scripted demo then searches the FAQ with your question and shows the entries it found. No model writes an answer from them.
 
 To also answer questions about attached documents, pick [Chat with PDFs](../chat-with-pdfs/page.md) as well: `--recipes help-centre,chat-with-pdfs`.
 

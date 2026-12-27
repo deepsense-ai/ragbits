@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import recipes  # ragbits:recipes
 from agents import Agent
+from agents import function_tool  # ragbits:recipes
 from config import config
+from rb2.adapters.openai import build_context, build_tools  # ragbits:recipes
 
 INSTRUCTIONS = """\
 You are {{name}}, a freshly scaffolded ragbits agent — for now, a concise, helpful general
@@ -15,14 +18,18 @@ it reads (the model, the welcome copy, the limits) lives in config.py, where the
 the editable ones while it runs; its extensions are one file each in extensions/; and
 `ragbits dev` opens a coding agent in the project to make those changes.
 """
+INSTRUCTIONS += recipes.instructions()  # ragbits:recipes
 
 
 def build_agent() -> Agent:
     """Built per turn, so config.house_style is read on every turn: a console edit reaches the next answer."""
     return Agent(
         name="{{name}}",
-        instructions="\n\n".join(part for part in (INSTRUCTIONS, config.house_style) if part),
+        instructions="\n\n".join(part for part in (INSTRUCTIONS, config.house_style) if part),  # ragbits:no-recipes
+        # build_context() is what extensions a recipe configures tell the agent this turn.  # ragbits:recipes
+        instructions="\n\n".join(part for part in (INSTRUCTIONS, config.house_style, build_context()) if part),  # ragbits:recipes
         # The model is configuration, not code: config.model, or {{model_env}} in .env to
         # override it on one machine.
         model=config.model,
+        tools=[*map(function_tool, recipes.tools()), *build_tools()],  # ragbits:recipes
     )
