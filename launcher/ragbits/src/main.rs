@@ -31,6 +31,9 @@ mod metrics;
 mod project_config;
 mod provider;
 mod proxy;
+mod rb2_version;
+mod recipe_source;
+mod recipes;
 mod registry;
 mod remote;
 mod reports;
@@ -80,13 +83,23 @@ async fn main() -> Result<()> {
         Some(Command::Up { detached, .. }) => server::up(config::load()?, !detached).await,
         Some(Command::Down) => daemon::down().await,
         Some(Command::Schema) => cli::schema().await,
-        Some(Command::Init { name: Some(name), framework: Some(framework), dir, extensions }) => {
+        Some(Command::Init {
+            name: Some(name),
+            framework: Some(framework),
+            dir,
+            extensions,
+            recipes,
+        }) => {
             let extensions = scaffold::parse_extensions(extensions.as_deref().unwrap_or(""))?;
-            wizard::create_scripted(&name, &framework, dir, &extensions).await
+            wizard::create_scripted(&name, &framework, dir, &extensions, recipes.as_deref()).await
         }
-        Some(Command::Init { name: None, framework: None, dir: None, extensions: None }) => {
-            wizard::run().await
-        }
+        Some(Command::Init {
+            name: None,
+            framework: None,
+            dir: None,
+            extensions: None,
+            recipes: None,
+        }) => wizard::run().await,
         Some(Command::Init { .. }) => {
             bail!("non-interactive `init` needs both --name and --framework")
         }

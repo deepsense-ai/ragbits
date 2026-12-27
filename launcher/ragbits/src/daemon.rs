@@ -7,6 +7,7 @@
 //! particular generation through its private state directory, even after a port edit.
 
 use std::fs::{self, File, OpenOptions};
+use std::io::IsTerminal;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ use tokio::time::{sleep, Instant};
 
 use crate::cli::WaitOptions;
 use crate::provider::{local::Process, remote::RemoteProvider, Timeouts};
+use crate::server::OwnerLink;
 use crate::{brand, config};
 
 const DOWN_DEADLINE: Duration = Duration::from_secs(30);
@@ -57,6 +59,11 @@ pub struct Project {
     pub path: String,
     pub chat_url: String,
     pub state: String,
+    /// Why the project is not healthy, when its last start says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl Project {
@@ -68,6 +75,8 @@ impl Project {
             path: project.record.path.display().to_string(),
             chat_url: format!("{}/", cfg.browser_url()),
             state: "unknown".into(),
+            problem: None,
+            warnings: Vec::new(),
         })
     }
 }
@@ -92,13 +101,17 @@ struct Record {
 }
 
 impl Record {
+    async fn answer(&self) -> Result<crate::deployment::ProjectAnswer> {
+        crate::deployment::project_answer(self.port, self.owner.pid, &self.generation).await
+    }
+
     async fn status(&self) -> Result<Status> {
         let mut project = self.project.clone();
         let launcher = if self.serving {
-            let state =
-                crate::deployment::project_state(self.port, self.owner.pid, &self.generation)
-                    .await?;
-            project.state = state;
+            let answer = self.answer().await?;
+            project.state = answer.state;
+            project.problem = answer.problem;
+            project.warnings = answer.warnings;
             "running"
         } else {
             project.state = if self.autostart { "starting" } else { "stopped" }.into();
@@ -183,6 +196,12 @@ impl Owner {
 
     pub fn serving(&mut self) -> Result<()> {
         self.record.serving = true;
+        self.write()
+    }
+
+    /// Publish the project as it will run, once its ports are settled.
+    pub fn set_project(&mut self, cfg: &config::Config) -> Result<()> {
+        self.record.project = Project::from_config(cfg).context("missing project")?;
         self.write()
     }
 
@@ -310,7 +329,8 @@ pub async fn up_detached(cfg: config::Config, options: WaitOptions, restart: boo
         }
         return Err(err).with_context(|| format!("startup failed — see {}", log_path.display()));
     }
-    let state = result?;
+    let project = result?;
+    let state = &project.state;
     println!(
         "{} daemon running (pid {}) — {}, project: {}, log at {}",
         brand::BRAND_DISPLAY,
@@ -324,10 +344,26 @@ pub async fn up_detached(cfg: config::Config, options: WaitOptions, restart: boo
         brand::BRAND,
         brand::BRAND
     );
+    let link = record.answer().await.ok().and_then(|answer| answer.owner_setup);
+    // Output that is not a terminal often ends up in a CI log, read by more people than may claim
+    // this deployment.
+    let owner = link.as_deref().map(|link| match std::io::stdout().is_terminal() {
+        true => OwnerLink::Shown(link),
+        false => OwnerLink::InLog(&log_path),
+    });
+    let project_log = match &cfg.provider {
+        config::ProviderConfig::Local => Some(config::agent_log_path(&project.name)?),
+        config::ProviderConfig::Remote(_) => None,
+    };
+    println!("\n{}\n", crate::server::addresses(&project.chat_url, project_log.as_deref(), owner));
+    for warning in &project.warnings {
+        println!("  warning: {}\n", warning.replace('\n', "\n  "));
+    }
     if child.is_some() && record.autostart && matches!(state.as_str(), "stopped" | "degraded") {
         bail!(
-            "project startup failed ({state}); launcher available for diagnosis — see {}",
-            log_path.display()
+            "project startup failed ({state}); launcher available for diagnosis — see {}{}",
+            log_path.display(),
+            project.problem.map(|text| format!("\n{text}")).unwrap_or_default()
         );
     }
     Ok(())
@@ -339,7 +375,7 @@ async fn wait_for_start(
     wait: bool,
     start: Instant,
     budget: Duration,
-) -> Result<String> {
+) -> Result<Project> {
     loop {
         ensure!(start.elapsed() < budget, "startup timed out after {budget:?}");
         let record = current(dir)?
@@ -353,15 +389,16 @@ async fn wait_for_start(
             if let Ok(status) = result {
                 let project = status.project.context("missing project")?;
                 if !wait || project.state == "healthy" {
-                    return Ok(project.state);
+                    return Ok(project);
                 }
+                let explain = |fallback: &str| project.problem.clone().unwrap_or(fallback.into());
                 ensure!(
                     project.state != "degraded",
-                    "one or more local instances exited during startup"
+                    explain("one or more local instances exited during startup")
                 );
                 ensure!(
                     project.state != "stopped",
-                    "project is stopped; see `ragbits logs` or check autostart"
+                    explain("project is stopped; see `ragbits logs` or check autostart")
                 );
             }
         }

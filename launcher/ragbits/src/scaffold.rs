@@ -8,6 +8,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 
 use crate::dist::Packages;
+use crate::recipes::{self, Recipe};
 
 pub const FRAMEWORKS: &[(&str, &str, &str)] = &[
     // (framework id, display name, adapter distribution slug)
@@ -158,6 +159,10 @@ fn templates(framework: &str) -> Result<Vec<Template>> {
                 relative_path: "agent.py",
                 content: include_str!("../assets/templates/pydantic_ai/agent.py.tmpl"),
             },
+            Template {
+                relative_path: "demo.py",
+                content: include_str!("../assets/templates/pydantic_ai/demo.py.tmpl"),
+            },
         ],
         "openai_agents" => &[
             Template {
@@ -269,28 +274,46 @@ fn write_new(path: &Path, contents: &[u8]) -> Result<()> {
 /// Render the project into `target` without replacing existing files.
 /// `packages` says where uv resolves ragbits from: path sources into a checkout, or the site's index.
 /// `extensions` are the ids from [`EXTENSIONS`] to configure: each is a dependency and a file in
-/// `extensions/`.
+/// `extensions/`. `recipes` add their files in `recipes/`, their own extensions and requirements, and
+/// their welcome text and variables in config.py.
 pub fn render(
     name: &str,
     framework: &str,
     target: &Path,
     packages: &Packages,
     extensions: &[String],
+    recipes: &[Recipe],
 ) -> Result<()> {
     if target.join("pyproject.toml").exists() || target.join("server.py").exists() {
         bail!("{} already looks like a project — refusing to scaffold over it", target.display());
     }
     let mut per_extension = Vec::new();
     let mut dependencies = String::new();
+    let mut required: Vec<String> = Vec::new();
     for id in extensions {
-        let content = extension_template(id)?;
-        let (_, distribution, _) = EXTENSIONS
-            .iter()
-            .find(|(known, _, _)| known == id)
-            .expect("a template implies an entry");
-        dependencies.push_str(&format!("    \"{distribution}\",\n"));
-        per_extension.push((format!("extensions/{id}.py"), content));
+        extension_template(id)?;
     }
+    let mut ids: Vec<&str> = extensions.iter().map(String::as_str).collect();
+    ids.extend(
+        recipes::extensions(recipes).into_iter().filter(|id| !extensions.iter().any(|e| e == id)),
+    );
+    for id in ids {
+        required.push(recipes::extension_distribution(id));
+        // A recipe may need an extension init has no file for: it is on, with its defaults.
+        if EXTENSIONS.iter().any(|(known, _, _)| *known == id) {
+            per_extension.push((format!("extensions/{id}.py"), extension_template(id)?));
+        }
+    }
+    for requirement in recipes::dependencies(recipes) {
+        if !required.iter().any(|seen| seen == requirement) {
+            required.push(requirement.to_string());
+        }
+    }
+    for requirement in required {
+        // A JSON string is a TOML one: a requirement may hold quotes, in an environment marker.
+        dependencies.push_str(&format!("    {},\n", serde_json::Value::from(requirement)));
+    }
+    let recipe_files = recipes::files(recipes);
     let slug = adapter_slug(framework)?;
     let (model_env, model_default) = model_setting(framework)?;
     let (house_style_type, house_style_doc) = house_style(framework);
@@ -303,14 +326,18 @@ pub fn render(
         .map(|template| (template.relative_path.to_string(), template.content))
         .collect();
     all.extend(per_extension);
-    for (relative, _) in &all {
+    for relative in
+        all.iter().map(|(path, _)| path.as_str()).chain(recipe_files.iter().map(|(path, _)| *path))
+    {
         check_destination(target, Path::new(relative), false)?;
     }
     for path in [".ragbits/config.toml", "uv.lock", ".venv"] {
         check_destination(target, Path::new(path), false)?;
     }
     check_destination(target, Path::new(".env"), true)?;
+    let mut written: Vec<(String, String)> = Vec::new();
     for (relative_path, template) in all {
+        let template = recipes::resolve_markers(template, !recipes.is_empty());
         let content = match (relative_path.as_str(), packages) {
             ("pyproject.toml", Packages::Index(_)) => {
                 let head = template
@@ -319,7 +346,7 @@ pub fn render(
                     .context("pyproject.toml.tmpl lost its package-sources marker")?;
                 format!("{head}{INDEX_SOURCES}")
             }
-            _ => template.to_string(),
+            _ => template,
         };
         let content = if relative_path == "pyproject.toml" {
             if !content.contains(ADAPTER_DEPENDENCY) {
@@ -339,12 +366,28 @@ pub fn render(
             .replace("{{model_default}}", model_default)
             .replace("{{house_style_type}}", house_style_type)
             .replace("{{house_style_doc}}", house_style_doc);
-        let path = target.join(&relative_path);
+        written.push((relative_path, rendered));
+    }
+    add_recipes(&mut written, recipes)?;
+    let templated = written.iter().map(|(path, text)| (path.as_str(), text.as_str()));
+    for (relative_path, contents) in templated.chain(recipe_files) {
+        let path = target.join(relative_path);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        write_new(&path, rendered.as_bytes())?;
+        write_new(&path, contents.as_bytes())?;
     }
+    Ok(())
+}
+
+/// Merge what the recipes declare into the rendered config.py and .env.example.
+fn add_recipes(files: &mut [(String, String)], recipes: &[Recipe]) -> Result<()> {
+    let at = |name: &str| {
+        files.iter().position(|(path, _)| path == name).with_context(|| format!("no {name}"))
+    };
+    let (config, example) = (at("config.py")?, at(".env.example")?);
+    files[example].1 = recipes::env_example(&files[example].1, &files[config].1, recipes)?;
+    files[config].1 = recipes::config(&files[config].1, recipes)?;
     Ok(())
 }
 
@@ -434,11 +477,20 @@ mod tests {
         rendered_with(framework, &[])
     }
 
-    /// Every file the scaffold wrote, by its path relative to the project (`extensions/search.py`).
     fn rendered_with(framework: &str, extensions: &[&str]) -> Vec<(String, String)> {
+        rendered_from(framework, extensions, &[])
+    }
+
+    /// Every file the scaffold wrote, by its path relative to the project (`extensions/search.py`).
+    fn rendered_from(
+        framework: &str,
+        extensions: &[&str],
+        recipes: &[Recipe],
+    ) -> Vec<(String, String)> {
         let dir = tempfile::tempdir().expect("tempdir");
         let extensions: Vec<String> = extensions.iter().map(|id| id.to_string()).collect();
-        render("my-agent", framework, dir.path(), &checkout(), &extensions).expect("render");
+        render("my-agent", framework, dir.path(), &checkout(), &extensions, recipes)
+            .expect("render");
         fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, String)>) {
             for entry in fs::read_dir(dir).expect("read_dir") {
                 let path = entry.expect("entry").path();
@@ -624,11 +676,82 @@ mod tests {
     }
 
     #[test]
+    fn a_project_without_recipes_has_no_trace_of_them() {
+        for framework in frameworks() {
+            for (name, content) in rendered(framework) {
+                assert!(
+                    !name.contains("recipe") && !content.to_lowercase().contains("recipe"),
+                    "{framework}/{name} mentions recipes"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_selection_of_recipes_renders_whole() {
+        for framework in frameworks() {
+            for picked in recipes::tests::selections(framework) {
+                let files = rendered_from(framework, &[], &picked);
+                for (path, contents) in recipes::files(&picked) {
+                    assert_eq!(file(&files, path), contents, "{path} is copied as it is");
+                }
+                for (name, content) in &files {
+                    assert!(!content.contains("ragbits:recipes"), "{framework}/{name}");
+                    assert!(!content.contains("ragbits:no-recipes"), "{framework}/{name}");
+                }
+                let server = file(&files, "server.py");
+                let agent = files.iter().find(|(name, _)| name == "agent.py");
+                let agent = agent.map_or(server, |(_, content)| content.as_str());
+                assert!(server.contains("\nrecipes.setup(app)\n"), "{framework}");
+                assert!(agent.contains("recipes.instructions()"), "{framework}");
+                assert!(agent.contains("recipes.tools()"), "{framework}");
+                toml::from_str::<toml::Value>(file(&files, "pyproject.toml")).expect("valid TOML");
+            }
+        }
+    }
+
+    #[test]
+    fn a_recipes_manifest_is_merged_into_the_project() {
+        let files = rendered_from("pydantic_ai", &["search"], &[recipes::tests::sample()]);
+        let pyproject: toml::Value = toml::from_str(file(&files, "pyproject.toml")).unwrap();
+        let dependencies: Vec<_> = pyproject["project"]["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|dependency| dependency.as_str())
+            .collect();
+        assert_eq!(
+            dependencies,
+            ["rb2", "rb2-adapters-pydantic", "rb2-search", "rb2-auth-google", "httpx>=0.27"]
+        );
+        assert!(files.iter().any(|(name, _)| name == "extensions/search.py"));
+        assert!(!files.iter().any(|(name, _)| name == "extensions/auth_google.py"));
+
+        let config = file(&files, "config.py");
+        for part in [
+            "    title: str = \"Say \\\"hi\\\"\"\n    \"\"\"The title",
+            "    message: str = \"Zażółć {{name}}.\"\n    \"\"\"The text",
+            "list[str] = [\n        \"a1\",\n        \"a2\",\n        \"a3\",\n    ]\n    \"\"\"The",
+            "    \"\"\"The Anthropic API key.\"\"\"\n\n    slack_bot_token: Annotated[str | None, \
+             rb2.Env(\"SLACK_BOT_TOKEN\"), rb2.Secret()] = None\n    \"\"\"The bot's token.\"\"\"\n\n\n\
+             class Config(",
+            "    slack_team_id: Annotated[str | None, rb2.Env(\"SLACK_TEAM_ID\")] = None\n    \
+             \"\"\"The workspace.\"\"\"\n\n    welcome: Welcome\n",
+        ] {
+            assert!(config.contains(part), "{part}\nis not in\n{config}");
+        }
+        assert_eq!(config.matches("OPENAI_API_KEY").count(), 1, "bound by the template already");
+        let example = file(&files, ".env.example");
+        assert!(example.contains("# Required: The bot's token.\n# SLACK_BOT_TOKEN=\n"));
+        assert_eq!(example.matches("OPENAI_API_KEY").count(), 1);
+    }
+
+    #[test]
     fn project_names_never_become_python_bindings() {
         for framework in ["pydantic_ai", "openai_agents"] {
             for name in ["3d-search", "class", "app", "agent", "build-agent", "trip-concierge"] {
                 let dir = tempfile::tempdir().unwrap();
-                render(name, framework, dir.path(), &checkout(), &[]).unwrap();
+                render(name, framework, dir.path(), &checkout(), &[], &[]).unwrap();
                 let server = fs::read_to_string(dir.path().join("server.py")).unwrap();
                 let source =
                     if framework == "pydantic_ai" { "agent" } else { "factory=build_agent" };
@@ -640,13 +763,14 @@ mod tests {
 
     #[test]
     fn preflight_protects_every_generated_path_before_rendering() {
-        for (file, _) in rendered_with("pydantic_ai", &every_extension()) {
+        let picked = crate::recipe_source::tests::shipped_recipes();
+        for (file, _) in rendered_from("pydantic_ai", &every_extension(), &picked) {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, "original").unwrap();
             let ids = every_extension().iter().map(|id| id.to_string()).collect::<Vec<_>>();
-            assert!(render("demo", "pydantic_ai", dir.path(), &checkout(), &ids).is_err());
+            assert!(render("demo", "pydantic_ai", dir.path(), &checkout(), &ids, &picked).is_err());
             assert_eq!(fs::read(&path).unwrap(), b"original");
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         }
@@ -659,7 +783,7 @@ mod tests {
     fn distribution_names_do_not_shadow_dependencies() {
         for name in ["rb2", "pydantic", "fastapi", "openai", "a--b"] {
             let dir = tempfile::tempdir().unwrap();
-            render(name, "pydantic_ai", dir.path(), &checkout(), &[]).unwrap();
+            render(name, "pydantic_ai", dir.path(), &checkout(), &[], &[]).unwrap();
             let text = fs::read_to_string(dir.path().join("pyproject.toml")).unwrap();
             let parsed: toml::Value = toml::from_str(&text).unwrap();
             assert_eq!(
@@ -675,7 +799,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         fs::write(dir.path().join("server.py"), "# mine\n").expect("write");
 
-        let refusal = render("my-agent", "pydantic_ai", dir.path(), &checkout(), &[])
+        let refusal = render("my-agent", "pydantic_ai", dir.path(), &checkout(), &[], &[])
             .expect_err("must refuse");
 
         assert!(refusal.to_string().contains("already looks like a project"));
@@ -710,7 +834,7 @@ mod tests {
     fn from_the_site_the_pyproject_names_the_index_and_no_checkout() {
         let dir = tempfile::tempdir().expect("tempdir");
         let site = Packages::Index("https://site.example".into());
-        render("my-agent", "pydantic_ai", dir.path(), &site, &[]).expect("render");
+        render("my-agent", "pydantic_ai", dir.path(), &site, &[], &[]).expect("render");
         let pyproject = fs::read_to_string(dir.path().join("pyproject.toml")).expect("pyproject");
 
         let parsed: toml::Value = toml::from_str(&pyproject).expect("valid TOML");
@@ -729,7 +853,7 @@ mod tests {
     fn an_unknown_framework_is_named_in_the_refusal() {
         let dir = tempfile::tempdir().expect("tempdir");
         let refusal =
-            render("my-agent", "langchain", dir.path(), &checkout(), &[]).expect_err("refuse");
+            render("my-agent", "langchain", dir.path(), &checkout(), &[], &[]).expect_err("refuse");
         assert!(refusal.to_string().contains("langchain"), "{refusal}");
     }
 }

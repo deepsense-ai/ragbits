@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import extensions
 import rb2
+import recipes  # ragbits:recipes
 from agent import agent
 from config import config
 from rb2.web import WebChannel
@@ -19,6 +20,8 @@ app.add_agent(agent, name="{{name}}")
 app.set_app_config(config)
 # One file per configured extension, in extensions/: every module there is loaded.
 app.configure(rb2.load_extensions(extensions))
+# One file per recipe, in recipes/: uploads, channels and whatever else each one sets up.  # ragbits:recipes
+recipes.setup(app)  # ragbits:recipes
 # The landing page: what a visitor sees before the first message. Welcome copy and starter
 # chips are the web channel's, served from GET /api/config; their values are in config.py. The
 # channel is here because it is added here: none is on by default.

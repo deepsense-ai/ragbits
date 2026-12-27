@@ -36,10 +36,12 @@ use crate::brand;
 use crate::config::{agent_log_path, agent_pid_path, create_private_dir, ProjectRecord};
 use crate::provider::contract::{Capabilities, RegistrationSchema};
 use crate::provider::{ProjectState, Timeouts};
-use crate::upstream::probe_health;
+use crate::upstream::{probe_instance, Answer, Upstream};
 
 mod orphan;
+mod port;
 pub(crate) use orphan::{reclaim_after_crash, Process};
+use port::PortClaim;
 
 const SIGKILL_GRACE: Duration = Duration::from_secs(5);
 
@@ -135,8 +137,20 @@ async fn settle_stop(supervisor: &Mutex<Supervisor>, id: &str, stop: Stopping) -
     result
 }
 
+/// What the last start has to tell whoever asked for it, beyond the project's state.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct StartReport {
+    /// Why the project is not running.
+    pub problem: Option<String>,
+    /// What to know about a project that may well be running.
+    pub warnings: Vec<String>,
+}
+
 pub struct LocalProvider {
     supervisor: Mutex<Supervisor>,
+    /// The port of each TCP instance, held while this launcher runs, its instance or not.
+    ports: Mutex<HashMap<String, PortClaim>>,
+    report: std::sync::Mutex<StartReport>,
     client: crate::proxy::HttpClient,
     /// The launcher's port, needed to tell each agent the URL it is reached at: an agent is served
     /// through this proxy under `/{name}/`, never on its own port, so it cannot work that out for
@@ -199,6 +213,8 @@ impl LocalProvider {
     ) -> Arc<Self> {
         Arc::new(Self {
             supervisor: Mutex::new(Supervisor::default()),
+            ports: Mutex::default(),
+            report: std::sync::Mutex::default(),
             client,
             server_port,
             identity,
@@ -208,13 +224,69 @@ impl LocalProvider {
         })
     }
 
+    pub fn report(&self) -> StartReport {
+        self.report.lock().unwrap_or_else(|err| err.into_inner()).clone()
+    }
+
+    fn update_report(&self, update: impl FnOnce(&mut StartReport)) {
+        update(&mut self.report.lock().unwrap_or_else(|err| err.into_inner()));
+    }
+
+    /// Claim a port for every TCP instance, before the record is handed to anything that dials it.
+    ///
+    /// Every new project is configured on the same port, so a second one started on the machine
+    /// finds it taken. It runs on the next free port instead: only the launcher dials the project's
+    /// port. The configuration keeps the port it names and the next start tries it again. With
+    /// `keep` (`RAGBITS_PROJECT_PORT` chose the port for this very run) the port is not replaced,
+    /// and starting the instance reports it.
+    pub async fn claim_ports(
+        &self,
+        name: &str,
+        record: &mut ProjectRecord,
+        keep: bool,
+    ) -> Result<()> {
+        let mut ports = self.ports.lock().await;
+        for instance in crate::routing::instances(name, record) {
+            let Upstream::Tcp(port) = instance.upstream else { continue };
+            // An orphan of this very instance may be what holds the port.
+            orphan::reclaim(&instance.id, &agent_pid_path(&instance.id)?).await;
+            if let Some(claim) = PortClaim::take(port)? {
+                ports.insert(instance.id, claim);
+                continue;
+            }
+            if keep {
+                continue;
+            }
+            let reserved: Vec<u16> = crate::config::reserved_ports(record).collect();
+            let claim = PortClaim::take_after(port, &reserved)?
+                .with_context(|| format!("port {port} is taken, and so are the ports after it"))?;
+            let warning = format!(
+                "port {port} is taken by another process, so {} listens on port {} until the next \
+                 start",
+                instance.id, claim.port
+            );
+            warn!(instance = %instance.id, "{warning}");
+            self.update_report(|report| report.warnings.push(warning));
+            match record.revisions.iter_mut().find(|r| r.id == instance.revision) {
+                Some(revision) => revision.ports[instance.replica as usize] = claim.port,
+                None => record.port = claim.port,
+            }
+            ports.insert(instance.id, claim);
+        }
+        Ok(())
+    }
+
     /// Spawn every instance of an agent (idempotent per instance: a live child keeps running).
     /// A legacy record is exactly one instance whose id is the agent name, so the single-process
     /// path is unchanged; a revisioned record spawns one process per replica, each with its own
     /// port, log, and state directory (its embedded database admits one owning process).
     pub async fn start(&self, name: &str, record: &ProjectRecord) -> Result<()> {
+        self.update_report(|report| report.problem = None);
         for instance in crate::routing::instances(name, record) {
-            self.start_instance(name, record, &instance).await?;
+            if let Err(err) = self.start_instance(name, record, &instance).await {
+                self.update_report(|report| report.problem = Some(format!("{err:#}")));
+                return Err(err);
+            }
         }
         Ok(())
     }
@@ -245,19 +317,15 @@ impl LocalProvider {
             supervisor = self.supervisor.lock().await;
         }
         let pid_path = agent_pid_path(&instance.id)?;
-        claim_address(instance, record.socket.as_deref(), &pid_path).await?;
+        claim_address(&self.ports, instance, record.socket.as_deref(), &pid_path).await?;
 
-        // Revision overrides: unset fields inherit the agent record.
-        let revision = record.revisions.iter().find(|r| r.id == instance.revision);
-        let run_path = revision.and_then(|r| r.path.as_ref()).unwrap_or(&record.path);
-        let command = revision.and_then(|r| r.command.as_ref()).unwrap_or(&record.command);
-        let env_file = revision.and_then(|r| r.env_file.as_ref()).or(record.env_file.as_ref());
+        let (run_path, command, env_file) = launch_settings(record, instance);
         let port = match instance.upstream {
-            crate::upstream::Upstream::Tcp(port) => port,
+            Upstream::Tcp(port) => port,
             // A socket instance keeps its registered port reserved, and this provider never
             // produces a Url. Spelled out rather than caught by `_`, so a future transport has to
             // be thought about here too.
-            crate::upstream::Upstream::Unix(_) | crate::upstream::Upstream::Url(_) => record.port,
+            Upstream::Unix(_) | Upstream::Url(_) => record.port,
         };
 
         let log_path = agent_log_path(&instance.id)?;
@@ -410,6 +478,7 @@ impl LocalProvider {
 
     /// Stop every instance of an agent. Returns whether anything was actually running.
     pub async fn stop(&self, name: &str, record: &ProjectRecord) -> Result<bool> {
+        self.update_report(|report| report.problem = None);
         let mut stopped = false;
         for instance in crate::routing::instances(name, record) {
             stopped |= self.stop_instance(&instance.id).await?;
@@ -509,25 +578,64 @@ impl LocalProvider {
 
     /// Wait until every instance answers `/health`, up to the shared startup deadline.
     pub async fn await_healthy(&self, name: &str, record: &ProjectRecord) -> Result<()> {
+        let result = self.wait_for_instances(name, record).await;
+        // Asked only now: `uv run` may have installed another `rb2` on its way up.
+        let mismatch = crate::routing::instances(name, record).iter().find_map(|instance| {
+            let (path, command, _) = launch_settings(record, instance);
+            crate::rb2_version::mismatch(path, command)
+        });
+        match result {
+            Ok(()) => {
+                if let Some(mismatch) = mismatch {
+                    warn!("{mismatch}");
+                    self.update_report(|report| report.warnings.push(mismatch));
+                }
+                Ok(())
+            }
+            Err(err) => {
+                let mismatch = mismatch.map(|text| format!("\n{text}")).unwrap_or_default();
+                let err = anyhow::anyhow!("{err:#}{mismatch}");
+                self.update_report(|report| report.problem = Some(err.to_string()));
+                Err(err)
+            }
+        }
+    }
+
+    async fn wait_for_instances(&self, name: &str, record: &ProjectRecord) -> Result<()> {
         let started = tokio::time::Instant::now();
         for instance in crate::routing::instances(name, record) {
             loop {
-                if self.instance_healthy(&instance).await {
-                    info!(instance = %instance.id, upstream = %instance.upstream, "agent healthy");
-                    break;
-                }
-                if !self.is_running(&instance.id).await {
+                let running = self.is_running(&instance.id).await;
+                let intruder = match self.probe(&instance).await {
+                    Answer::Expected if running => {
+                        info!(instance = %instance.id, upstream = %instance.upstream, "agent healthy");
+                        break;
+                    }
+                    Answer::Another(Some(id)) => {
+                        format!("{} is answered by another project's {id:?}; ", instance.upstream)
+                    }
+                    Answer::Another(None) => {
+                        format!(
+                            "{} is answered by a server no launcher started; ",
+                            instance.upstream
+                        )
+                    }
+                    _ => String::new(),
+                };
+                let log = agent_log_path(&instance.id)?;
+                if !running {
                     bail!(
-                        "agent {} exited before becoming healthy — see {}",
+                        "{intruder}{} exited before becoming healthy — see {}",
                         instance.id,
-                        agent_log_path(&instance.id)?.display()
+                        log.display()
                     );
                 }
                 if started.elapsed() > Self::TIMEOUTS.startup {
                     bail!(
-                        "project {} did not answer /health within {:?}",
+                        "{intruder}{} did not answer /health within {:?} — see {}",
                         instance.id,
-                        Self::TIMEOUTS.startup
+                        Self::TIMEOUTS.startup,
+                        log.display()
                     );
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -554,9 +662,26 @@ impl LocalProvider {
     }
 
     pub async fn instance_healthy(&self, instance: &crate::routing::Instance) -> bool {
-        self.is_running(&instance.id).await
-            && probe_health(&self.client, &instance.upstream, Self::TIMEOUTS.health).await
+        self.is_running(&instance.id).await && self.probe(instance).await == Answer::Expected
     }
+
+    async fn probe(&self, instance: &crate::routing::Instance) -> Answer {
+        probe_instance(&self.client, &instance.upstream, &instance.id, Self::TIMEOUTS.health).await
+    }
+}
+
+/// Where an instance runs, its command and its env file. A field its revision leaves unset is the
+/// project's.
+fn launch_settings<'a>(
+    record: &'a ProjectRecord,
+    instance: &crate::routing::Instance,
+) -> (&'a std::path::PathBuf, &'a Vec<String>, Option<&'a String>) {
+    let revision = record.revisions.iter().find(|r| r.id == instance.revision);
+    (
+        revision.and_then(|r| r.path.as_ref()).unwrap_or(&record.path),
+        revision.and_then(|r| r.command.as_ref()).unwrap_or(&record.command),
+        revision.and_then(|r| r.env_file.as_ref()).or(record.env_file.as_ref()),
+    )
 }
 
 /// A wrapper can exit before the server it launched. Reap the wrapper while waiting
@@ -606,18 +731,29 @@ async fn prepare_socket(path: &std::path::Path) -> Result<()> {
 /// first, an orphan still listening on its port got its own instance refused as "occupied", and
 /// was never reclaimed at all.
 async fn claim_address(
+    ports: &Mutex<HashMap<String, PortClaim>>,
     instance: &crate::routing::Instance,
     socket: Option<&std::path::Path>,
     pid_path: &std::path::Path,
 ) -> Result<()> {
     orphan::reclaim(&instance.id, pid_path).await;
-    if let crate::upstream::Upstream::Tcp(port) = instance.upstream {
-        let _reservation = std::net::TcpListener::bind(("127.0.0.1", port)).with_context(|| {
-            format!(
-                "instance {} port {port} is occupied; refusing to use another process",
-                instance.id
-            )
-        })?;
+    if let Upstream::Tcp(port) = instance.upstream {
+        let mut ports = ports.lock().await;
+        let free = if ports.get(&instance.id).is_some_and(|claim| claim.port == port) {
+            port::is_free(port)?
+        } else {
+            let claim = PortClaim::take(port)?;
+            let free = claim.is_some();
+            ports.extend(claim.map(|claim| (instance.id.clone(), claim)));
+            free
+        };
+        anyhow::ensure!(
+            free,
+            "port {port} of {} is taken by another process; stop that process, or choose another \
+             port with {} or [project] port",
+            instance.id,
+            brand::ENV_PROJECT_PORT
+        );
     }
     if let Some(socket) = socket {
         prepare_socket(socket).await?;
@@ -737,17 +873,19 @@ mod tests {
             id: "held".to_string(),
             revision: "r".to_string(),
             replica: 0,
-            upstream: crate::upstream::Upstream::Tcp(port),
+            upstream: Upstream::Tcp(port),
         };
+        let ports = Mutex::default();
 
-        let refused = claim_address(&instance, None, &pid_path).await.unwrap_err();
-        assert!(refused.to_string().contains("occupied"), "{refused:#}");
+        let refused = claim_address(&ports, &instance, None, &pid_path).await.unwrap_err();
+        assert!(refused.to_string().contains(&format!("port {port} of held")), "{refused:#}");
 
         orphan::record(&pid_path, held.id().unwrap()).unwrap();
-        let (claimed, exit) = tokio::join!(claim_address(&instance, None, &pid_path), held.wait());
+        let (claimed, exit) =
+            tokio::join!(claim_address(&ports, &instance, None, &pid_path), held.wait());
         claimed.unwrap();
         assert_eq!(exit.unwrap().signal(), Some(libc::SIGTERM), "the orphan was torn down");
-        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(), "and its port is free");
+        assert!(port::is_released(port), "and its port is free");
         assert!(!pid_path.exists());
     }
 

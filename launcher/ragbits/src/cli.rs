@@ -74,6 +74,10 @@ pub enum Command {
         /// file in extensions/ (feedback, search, shares, bugreports, onboarding).
         #[arg(long)]
         extensions: Option<String>,
+        /// Non-interactive: recipes to start from, comma-separated, such as help-centre. They are
+        /// downloaded from the site; each is a file in recipes/.
+        #[arg(long)]
+        recipes: Option<String>,
     },
     /// Open your coding agent in the project dir, with skills refreshed.
     Dev {
@@ -316,6 +320,9 @@ pub async fn list(remote: &RemoteArg, json: bool) -> Result<()> {
                 project.chat_url,
                 project.path
             );
+            for line in project.problem.iter().chain(&project.warnings) {
+                println!("  {}", line.replace('\n', "\n  "));
+            }
         } else {
             println!("no project here — run `{}` in a directory with a server.py", brand::BRAND);
         }

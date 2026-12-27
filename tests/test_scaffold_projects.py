@@ -10,6 +10,9 @@ interpreter, the way `uv run server.py` would, with:
   since a project generated with nothing but ``ragbits`` and its adapter has none of them;
 - no model credential in the environment, since a fresh project has none until `.env` is filled.
 
+A project may start from recipes (`recipes/README.md`), alone and together. Those are added here by the
+rules `launcher/ragbits/src/recipes.rs` follows, and every selection is served the same way.
+
 `examples/branded_starter` is the same template after branding through configuration alone, so it
 is booted by the same driver and checked for what the shared chat UI will render.
 """
@@ -17,9 +20,12 @@ is booted by the same driver and checked for what the shared chat UI will render
 from __future__ import annotations
 
 import ast
+import base64
+import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -67,7 +73,73 @@ HOUSE_STYLE = {"claude_agent": "str"}
 EDITABLE_HOUSE_STYLE = "Annotated[str, rb2.Editable()]"
 
 
-def render(name: str, framework: str, target: Path) -> Path:
+#: Each recipe's manifest by its id, in list order.
+RECIPES = dict(
+    sorted(
+        ((path.parent.name, tomllib.loads(path.read_text())) for path in REPO_ROOT.glob("recipes/*/recipe.toml")),
+        key=lambda recipe: recipe[1]["order"],
+    )
+)
+RECIPE_VARIABLES = {variable["name"]: variable for m in RECIPES.values() for variable in m.get("env", [])}
+
+
+def _marked(text: str, with_recipes: bool) -> str:
+    """`recipes::resolve_markers`: the template lines meant for this project, without their markers."""
+    keep, drop = "  # ragbits:recipes", "  # ragbits:no-recipes"
+    if not with_recipes:
+        keep, drop = drop, keep
+    return "".join(line.replace(keep, "") for line in text.splitlines(True) if not line.rstrip("\n").endswith(drop))
+
+
+def _recipe_files(recipe: str) -> dict[str, Path]:
+    """What a recipe adds to `recipes/`, by its path there."""
+    root = REPO_ROOT / "recipes" / recipe
+    found = [path for path in root.rglob("*") if path.is_file() and "__pycache__" not in path.parts]
+    return {
+        path.relative_to(root).as_posix(): path
+        for path in found
+        if path.name not in ("recipe.toml", "page.md") and not path.name.startswith(".")
+    }
+
+
+def _add_recipes(project: Path, picked: list[str]) -> None:
+    """The files and the manifest values, as `recipes::files` and `recipes::config` add them."""
+    manifests = [RECIPES[recipe] for recipe in RECIPES if recipe in picked]
+    copied = {"__init__.py": TEMPLATES / "recipes/__init__.py.tmpl"}
+    for recipe in picked:
+        copied |= _recipe_files(recipe)
+    for name, source in copied.items():
+        (project / "recipes" / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, project / "recipes" / name)
+
+    extensions = [f"rb2-{extension.replace('_', '-')}" for m in manifests for extension in m["extensions"]]
+    added = dict.fromkeys(extensions + [dependency for m in manifests for dependency in m["dependencies"]])
+    pyproject = (project / "pyproject.toml").read_text()
+    adapter = re.search(r'    "rb2-adapters-[^"]*",\n', pyproject)[0]
+    lines = "".join(f"    {json.dumps(dependency)},\n" for dependency in added)
+    (project / "pyproject.toml").write_text(pyproject.replace(adapter, adapter + lines, 1))
+
+    welcome = manifests[0]["welcome"]
+    if len(manifests) > 1:
+        turns = itertools.zip_longest(*(m["welcome"]["conversation_starters"] for m in manifests))
+        welcome = {
+            "title": "What can I help with?",
+            "message": " ".join(m["welcome"]["message"] for m in manifests),
+            "conversation_starters": [starter for turn in turns for starter in turn if starter][:4],
+        }
+    starters = "".join(f"        {json.dumps(s, ensure_ascii=False)},\n" for s in welcome["conversation_starters"])
+    config = (project / "config.py").read_text()
+    for field, value in {
+        "title: str": json.dumps(welcome["title"], ensure_ascii=False),
+        "message: str": json.dumps(welcome["message"], ensure_ascii=False),
+        "conversation_starters: list[str]": f"[\n{starters}    ]",
+    }.items():
+        start = config.index(f"    {field} = ") + len(f"    {field} = ")
+        config = config[:start] + value + config[config.index('\n    """', start) :]
+    (project / "config.py").write_text(config)
+
+
+def render(name: str, framework: str, target: Path, recipes: list[str] | None = None) -> Path:
     """`scaffold::render`'s substitution, applied to the same embedded templates."""
     display, slug = FRAMEWORKS[framework]
     model_env, model_default = MODEL_SETTINGS[framework]
@@ -85,21 +157,31 @@ def render(name: str, framework: str, target: Path) -> Path:
     sources += [(path, path.name.removesuffix(".tmpl")) for path in sorted((TEMPLATES / framework).glob("*.tmpl"))]
     target.mkdir(parents=True, exist_ok=True)
     for source, rendered_name in sources:
-        text = source.read_text()
+        text = _marked(source.read_text(), bool(recipes))
         for placeholder in set(re.findall(r"\{\{(\w+)\}\}", text)):
             assert placeholder in values, f"{source.name} uses {{{{{placeholder}}}}}, which this test does not render"
             text = text.replace(f"{{{{{placeholder}}}}}", values[placeholder])
         (target / rendered_name).parent.mkdir(parents=True, exist_ok=True)
         (target / rendered_name).write_text(text)
+    if recipes:
+        _add_recipes(target, recipes)
     return target
 
 
 # Run in a fresh interpreter from the project's own directory: `server` and `agent` are top-level
 # modules there, as under `uv run server.py`, and must not collide with the suite's own imports.
 _DRIVER = r"""
-import json, os, sys
+import json, os, socket, sys
 from rb2.core.extension import discover_extensions
-os.environ["RAGBITS_DISABLE_EXTENSIONS"] = ",".join(sorted(discover_extensions()))
+keep = os.environ.get("KEEP_EXTENSIONS", "").split(",")
+os.environ["RAGBITS_DISABLE_EXTENSIONS"] = ",".join(sorted(set(discover_extensions()) - set(keep)))
+
+connect = socket.socket.connect
+def refuse(self, address):
+    if self.family in (socket.AF_INET, socket.AF_INET6):
+        raise RuntimeError(f"the offline test refuses a connection to {address}")
+    return connect(self, address)
+socket.socket.connect = refuse
 
 from fastapi.testclient import TestClient
 import server
@@ -114,13 +196,18 @@ with TestClient(built) as client:
         if path.startswith("CONSOLE "):
             response = client.get(path.removeprefix("CONSOLE "), headers=json.loads(os.environ["PROBE_HEADERS"]))
             out[path] = [response.status_code, response.json()]
-        elif path == "TURN":
+        elif path.startswith(("TURN", "PDF ")):
+            kind, _, text = path.partition(" ")
+            text = content = text or "hello"
+            if kind == "PDF":
+                source = {"type": "data", "value": os.environ["PROBE_PDF"], "mimeType": "application/pdf"}
+                content = [{"type": "text", "text": text}, {"type": "document", "source": source}]
             body = {
-                "threadId": "t1", "runId": "r1", "tools": [], "context": [], "state": None,
-                "messages": [{"id": "u1", "role": "user", "content": "hello"}], "forwardedProps": {},
+                "threadId": path, "runId": path, "tools": [], "context": [], "state": None,
+                "messages": [{"id": text, "role": "user", "content": content}], "forwardedProps": {},
             }
             response = client.post("/agui", json=body)
-            out["turn"] = [response.status_code, response.text]
+            out["turn"] = out[path] = [response.status_code, response.text]
         else:
             response = client.get(path)
             out[path] = [response.status_code, response.headers.get("content-type", "")]
@@ -133,6 +220,8 @@ def boot(project: Path, tmp_path: Path, *probes: str, **env: str) -> dict:
     dist.mkdir(exist_ok=True)
     (dist / "index.html").write_text("<!doctype html><title>host app</title>")
     clean = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and not k.startswith("RAGBITS_")}
+    for variable in RECIPE_VARIABLES:
+        clean.pop(variable, None)
     clean.update(
         RAGBITS_AUTH_DISABLED="1",
         RAGBITS_DB_PATH=str(tmp_path / "ragbits.redb"),
@@ -153,14 +242,32 @@ def boot(project: Path, tmp_path: Path, *probes: str, **env: str) -> dict:
     return json.loads(line.removeprefix("RESULT "))
 
 
+def reply(turn: list) -> tuple[str, list[dict]]:
+    """A finished turn's text, and its tool calls as the chat shows them on their cards."""
+    status, stream = turn
+    assert status == 200
+    events = [json.loads(line.removeprefix("data:")) for line in stream.splitlines() if line.startswith("data:")]
+    assert events[-1]["type"] == "RUN_FINISHED", events[-1]
+    calls = {e["toolCallId"]: {"name": e["toolCallName"], "args": ""} for e in events if e["type"] == "TOOL_CALL_START"}
+    for event in events:
+        if event["type"] == "TOOL_CALL_ARGS":
+            calls[event["toolCallId"]]["args"] += event["delta"]
+        elif event["type"] == "TOOL_CALL_RESULT":
+            calls[event["toolCallId"]]["result"] = event["content"]
+    return "".join(e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"), list(calls.values())
+
+
 def top_level_imports(project: Path) -> set[str]:
+    return {name for source in project.glob("*.py") for name in _imports(source)}
+
+
+def _imports(source: Path) -> set[str]:
     names: set[str] = set()
-    for source in project.glob("*.py"):
-        for node in ast.walk(ast.parse(source.read_text())):
-            if isinstance(node, ast.Import):
-                names.update(alias.name.split(".")[0] for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                names.add(node.module.split(".")[0])
+    for node in ast.walk(ast.parse(source.read_text())):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.split(".")[0])
     return names - {"__future__"}
 
 
@@ -183,6 +290,7 @@ def test_a_scaffolded_project_names_only_ragbits_its_adapter_and_its_sdk(framewo
         SDK_MODULE[framework],
         "agent",  # the project's own modules
         "config",
+        "demo",
         "extensions",
         "dotenv",  # python-dotenv, pydantic and uvicorn are `rb2` dependencies
         "pydantic",
@@ -276,6 +384,195 @@ def test_the_model_is_chosen_in_the_environment(tmp_path, name):
     status, stream = result["turn"]
     assert status == 200
     assert "RUN_FINISHED" in stream and "RUN_ERROR" not in stream
+
+
+def test_the_offline_demo_says_what_it_is_and_shows_a_tool_call(tmp_path):
+    """The first reply of a newcomer with no API key: readable, labelled a demo, streamed in pieces, and
+    with a tool card when asked about an order."""
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent")
+    order, unknown = "TURN Where is order A-1042?", "TURN Where is order B-7000?"
+
+    result = boot(project, tmp_path, "TURN", order, unknown, PYDANTIC_AI_MODEL="test")
+
+    text, calls = reply(result["TURN"])
+    assert "Demo reply" in text and "No model is connected" in text and "OPENAI_API_KEY" in text
+    assert calls == []
+    assert result["TURN"][1].count("TEXT_MESSAGE_CONTENT") > 10, "streamed, not sent whole"
+
+    text, calls = reply(result[order])
+    assert [(c["name"], json.loads(c["args"])) for c in calls] == [("sample_order_status", {"order_id": "A-1042"})]
+    assert "Demo reply" in text and calls[0]["result"] in text and "shipped" in text
+
+    text, calls = reply(result[unknown])
+    assert len(calls) == 1 and "no such order" in text
+
+
+def test_the_demo_stays_out_of_an_agent_with_a_real_model(tmp_path):
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent")
+    probe = "import agent; print(agent.agent.model, list(agent.agent._function_toolset.tools))"
+    clean = {k: v for k, v in os.environ.items() if k != "PYDANTIC_AI_MODEL"}
+    done = subprocess.run(
+        [sys.executable, "-c", probe], cwd=project, env=clean, capture_output=True, text=True, timeout=60
+    )
+    assert done.stdout.strip() == "openai:gpt-4o-mini []", done.stderr[-2000:]
+
+
+def _selections() -> list:
+    """For every framework: each recipe that supports it, each pair, and all of them."""
+    cases = []
+    for framework in sorted(FRAMEWORKS):
+        offered = [recipe for recipe, manifest in RECIPES.items() if framework in manifest["frameworks"]]
+        sizes = sorted({1, 2, len(offered)})
+        picks = [list(pick) for size in sizes for pick in itertools.combinations(offered, size)]
+        cases += [pytest.param(framework, pick, id=f"{framework}-{'+'.join(pick)}") for pick in picks]
+    return cases
+
+
+def _run(project: Path, code: str, **env: str) -> dict:
+    """What `code` prints as JSON on its last line, run in the project with no credential."""
+    clean = {
+        k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_MODEL")) and k not in RECIPE_VARIABLES
+    }
+    clean["RAGBITS_DB_PATH"] = str(project.parent / "probe.redb")
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=project, env=clean | env, capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr[-4000:]
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+_AGENT_PROBE = """
+import inspect, json, os
+os.environ.setdefault("RAGBITS_AUTH_DISABLED", "1")
+import recipes
+
+class Recorder:
+    configured = []
+    def configure(self, extensions): self.configured += [extension.id for extension in extensions]
+    def __getattr__(self, name): return lambda *args, **kwargs: self
+
+try:
+    import agent
+except ModuleNotFoundError:
+    import server
+    text, tools = server.adapter.system_prompt, [tool.name for tool in server.adapter.tools]
+else:
+    if hasattr(agent, "build_agent"):
+        built = agent.build_agent()
+        text, tools = built.instructions, [tool.name for tool in built.tools]
+    else:
+        text, tools = agent.INSTRUCTIONS, list(agent.agent._function_toolset.tools)
+for tool in recipes.tools():  # a value no real caller would send: a tool answers, it does not raise
+    made_up = {"int": 0, "float": 0.0, "bool": False}
+    assert tool(**{name: made_up.get(p.annotation, "a") for name, p in inspect.signature(tool).parameters.items()})
+recorder = Recorder()
+recipes.setup(recorder)
+print(json.dumps({
+    "missing": [m.__name__ for m in recipes.MODULES if getattr(m, "INSTRUCTIONS", "") not in text],
+    "modules": [m.__name__ for m in recipes.MODULES],
+    "expected": [tool.__name__ for tool in recipes.tools()], "tools": tools, "configured": recorder.configured,
+}))
+"""
+
+
+def test_the_recipes_are_found():
+    """A guard on the guard: with no manifest found, the tests below would have no case."""
+    assert {"chat-with-pdfs", "help-centre"} <= set(RECIPES)
+
+
+@pytest.mark.parametrize("framework", sorted(FRAMEWORKS))
+def test_without_recipes_a_project_has_no_trace_of_them(framework, tmp_path):
+    project = render("my-agent", framework, tmp_path / "my-agent")
+    for path in project.rglob("*"):
+        assert "recipe" not in path.name
+        assert path.is_dir() or "recipe" not in path.read_text().replace(str(REPO_ROOT), "").lower(), path
+
+
+@pytest.mark.parametrize(("framework", "picked"), _selections())
+def test_a_project_with_recipes_boots_offline_with_all_they_add(framework, picked, tmp_path):
+    project = render("my-agent", framework, tmp_path / "my-agent", picked)
+    manifests = [RECIPES[recipe] for recipe in picked]
+    offline = {v["name"]: v["offline"] for m in manifests for v in m.get("env", []) if "offline" in v}
+    starter = f"TURN {manifests[0]['welcome']['conversation_starters'][0]}"
+    pydantic = framework == "pydantic_ai"
+    if pydantic:
+        offline["PYDANTIC_AI_MODEL"] = "test"
+
+    probed = _run(project, _AGENT_PROBE, **offline)
+    assert probed["modules"] == sorted(f"recipes.{recipe.replace('-', '_')}" for recipe in picked)
+    assert probed["missing"] == [], "their instructions reach the agent"
+    assert set(probed["expected"]) <= set(probed["tools"])
+    assert len(probed["configured"]) == len(set(probed["configured"])), "two recipes configure one extension"
+    offered = {fid for fid, _, _ in _rust_table("EXTENSIONS")}
+    assert not offered & set(probed["configured"]), "a recipe configures an extension that has a file"
+
+    keep = ",".join(extension for m in manifests for extension in m["extensions"])
+    result = boot(project, tmp_path, *([starter] if pydantic else []), KEEP_EXTENSIONS=keep, **offline)
+    assert result["health"] == 200
+    ui = result["config"]["ui"]
+    firsts = [m["welcome"]["conversation_starters"][0] for m in manifests][:4]
+    assert ui["conversation_starters"][: len(firsts)] == firsts
+    assert ui["welcome"]["title"] == (manifests[0]["welcome"]["title"] if len(picked) == 1 else "What can I help with?")
+    if pydantic:
+        text, _ = reply(result[starter])
+        assert "Demo reply" in text and "RUN_ERROR" not in result[starter][1]
+
+
+@pytest.mark.parametrize("picked", [["help-centre"], ["chat-with-pdfs", "help-centre"]], ids="+".join)
+def test_offline_a_help_centre_question_searches_the_faq(picked, tmp_path):
+    """The search is real although the model is not: the card and the reply show what it found."""
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent", picked)
+    returns, unknown = "TURN How long do I have to return something?", "TURN Do you have a shop in Oslo?"
+
+    result = boot(project, tmp_path, returns, unknown, PYDANTIC_AI_MODEL="test")
+
+    text, calls = reply(result[returns])
+    assert [(c["name"], json.loads(c["args"])) for c in calls] == [
+        ("search_help_centre", {"query": returns.removeprefix("TURN ")})
+    ]
+    assert "within 30 days of delivery" in calls[0]["result"]
+    assert "Demo reply" in text and "within 30 days of delivery" in text and "No model is connected" in text
+    text, _ = reply(result[unknown])
+    assert "Demo reply" in text and "Nothing matches" in text
+
+
+@pytest.mark.parametrize("picked", [["chat-with-pdfs"], ["chat-with-pdfs", "help-centre"]], ids="+".join)
+def test_offline_an_attached_pdf_arrives_and_is_not_said_to_be_read(picked, tmp_path):
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent", picked)
+    question = "Summarise the attached PDF in five bullet points."
+    pdf = b"%PDF-1.4 a few bytes"
+
+    result = boot(
+        project,
+        tmp_path,
+        f"PDF {question}",
+        f"TURN {question}",
+        PYDANTIC_AI_MODEL="test",
+        PROBE_PDF=base64.b64encode(pdf).decode(),
+    )
+
+    limits = result["config"]["ui"]["upload_limits"]
+    assert limits["allowed_mime_types"] == ["application/pdf"] and limits["max_count"] == 5
+    text, calls = reply(result[f"PDF {question}"])
+    assert calls == []
+    assert "Demo reply" in text and f"application/pdf, {len(pdf)} bytes" in text and "no model read it" in text
+    text, calls = reply(result[f"TURN {question}"])
+    assert calls == [] and "No file is attached" in text
+
+
+@pytest.mark.parametrize("recipe", RECIPES)
+def test_a_recipe_declares_what_it_imports_and_shows_what_it_adds(recipe):
+    manifest, files = RECIPES[recipe], _recipe_files(recipe)
+    declared = " ".join([*manifest["dependencies"], *manifest["extensions"]]).replace("-", "_").lower()
+    allowed = set(sys.stdlib_module_names) | {"rb2", "config", "dotenv", "pydantic"}
+    for name, path in files.items():
+        if name.endswith(".py"):
+            unknown = {module for module in _imports(path) if module not in allowed and module not in declared}
+            assert not unknown, f"{name} imports {unknown}, which its dependencies do not cover"
+
+    page = (REPO_ROOT / "recipes" / recipe / "page.md").read_text()
+    assert set(re.findall(r'^```\S+ file="([^"]+)"$', page, re.M)) == set(files)
+    assert all(variable["name"] in page for variable in manifest.get("env", []) if variable["required"])
 
 
 def test_the_branded_example_differs_from_the_scaffold_only_in_configuration(tmp_path):

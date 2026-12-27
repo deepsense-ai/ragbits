@@ -11,7 +11,7 @@ use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 use crate::config::{Config, ProjectRecord, ProviderConfig};
-use crate::provider::local::LocalProvider;
+use crate::provider::local::{LocalProvider, StartReport};
 use crate::provider::{InstanceView, Provider, REFRESH_INTERVAL};
 
 use crate::proxy::{self, HttpClient};
@@ -145,9 +145,14 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
             extended.join(", ")
         );
     }
-    if let Some(token) = crate::admin_accounts::owner_setup_token(&registry)? {
-        let base = config.browser_url();
-        warn!("Create the application owner (expires in 30 minutes): {base}/ragbits/setup?token={token}");
+    // Shown in the summary, below everything a start logs. A detached launcher has no terminal of its
+    // own: `up --daemon` asks it for the link, and the log keeps it for whoever comes later.
+    let owner_token = crate::admin_accounts::owner_setup_token(&registry)?;
+    let owner_link = owner_token
+        .as_ref()
+        .map(|token| format!("{}/ragbits/setup?token={token}", config.browser_url()));
+    if let (false, Some(link)) = (foreground, &owner_link) {
+        warn!("Create the application owner (expires in 30 minutes): {link}");
     }
     if !config.server.bind.is_loopback() && crate::admin_accounts::seeded_default_stands(&registry)?
     {
@@ -233,6 +238,13 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     if let Some(crate::config::Project { name, record }) = &config.project {
         provider.check_supported(name, record)?;
     }
+    // Before anything copies the record: from here on it says where the project really listens.
+    if let (Provider::Local(local), Some(project)) = (provider.as_ref(), &mut config.project) {
+        let chosen = project.record.revisions.is_empty()
+            && std::env::var(brand::ENV_PROJECT_PORT).is_ok_and(|port| !port.is_empty());
+        local.claim_ports(&project.name, &mut project.record, chosen).await?;
+        owner.set_project(&config)?;
+    }
     let instances = InstanceView::default();
     // Mode discovery, and the boot check left for the scheduler: a project configured for an
     // execution mode this provider does not run must fail here, not when a user's first turn is
@@ -306,7 +318,11 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         }
 
         if foreground {
-            print_addresses(&*state.config.read().await)?;
+            let report = match provider.as_ref() {
+                Provider::Local(local) => local.report(),
+                Provider::Remote(_) => Default::default(),
+            };
+            print_addresses(&*state.config.read().await, &report, owner_link.as_deref())?;
         }
 
         // Seed the routing view before the listener opens, so the very first request routes from a
@@ -351,6 +367,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     let reported_id = deployment_id.clone();
     let generation = owner.generation();
     let status_state = state.clone();
+    let owner_setup = Arc::new(owner_token.zip(owner_link));
     // Readiness and liveness, open like `/health` and beside it. `/health` stays what it
     // always was — "something is listening" — and `/ragbits/readyz` is the one that says whether to
     // send this launcher work and, when not, which of the store, the provider or a budget is the
@@ -388,14 +405,30 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
                     .get(crate::daemon::STATUS_HEADER)
                     .is_some_and(|value| value.as_bytes() == generation.as_bytes());
                 let state = status_state.clone();
+                let owner_setup = owner_setup.clone();
                 async move {
                     let mut answer = serde_json::json!({"id": id, "pid": std::process::id()});
                     if local {
+                        // Until it is used or expires. The generation proves the caller can read the
+                        // private directory whose log already holds this link.
+                        if let Some((token, link)) = owner_setup.as_ref() {
+                            if crate::admin_accounts::owner_setup_valid(&state.registry, token)
+                                .unwrap_or(false)
+                            {
+                                answer["owner_setup"] = serde_json::json!(link);
+                            }
+                        }
                         let project = state.config.read().await.project.clone();
                         if let Some(crate::config::Project { name, record }) = project {
                             answer["state"] = match state.provider.as_ref() {
                                 Provider::Local(local) => {
-                                    serde_json::json!(local.readiness(&name, &record).await)
+                                    let report = local.report();
+                                    let ready = local.readiness(&name, &record).await;
+                                    if ready != "healthy" {
+                                        answer["problem"] = serde_json::json!(report.problem);
+                                    }
+                                    answer["warnings"] = serde_json::json!(report.warnings);
+                                    serde_json::json!(ready)
                                 }
                                 Provider::Remote(remote) => {
                                     serde_json::json!(remote.state(&name, &record).await)
@@ -547,16 +580,60 @@ async fn follow_log(path: PathBuf, mut position: u64, prefix: String) {
     }
 }
 
-/// What a developer opens next: the chat, the console, and the log the terminal is echoing.
-fn print_addresses(config: &Config) -> Result<()> {
+/// How a summary offers the one-time link that creates the application owner.
+pub enum OwnerLink<'a> {
+    Shown(&'a str),
+    /// Only where to find it: whoever holds the link can claim the deployment.
+    InLog(&'a std::path::Path),
+}
+
+/// The addresses a start ends with, in the foreground and under `up --daemon` alike. `chat` is the
+/// project's URL at the launcher's root, trailing slash included.
+pub fn addresses(
+    chat: &str,
+    log: Option<&std::path::Path>,
+    owner: Option<OwnerLink<'_>>,
+) -> String {
+    let console = format!("{}{}", chat.trim_end_matches('/'), brand::CONSOLE_PATH);
+    let mut lines = vec![format!("  chat      {chat}"), format!("  console   {console}")];
+    if let Some(log) = log {
+        lines.push(format!("  log       {}", log.display()));
+    }
+    match owner {
+        Some(OwnerLink::Shown(link)) => {
+            lines.push(format!("  owner     {link}"));
+            lines.push(
+                "            Create the application owner with this link. It works once, for 30 minutes."
+                    .into(),
+            );
+        }
+        Some(OwnerLink::InLog(log)) => lines.push(format!(
+            "  owner     Create the application owner with the one-time link in {}",
+            log.display()
+        )),
+        None => {}
+    }
+    lines.join("\n")
+}
+
+/// What a developer opens next: the chat, the console, and the log the terminal is echoing. Then
+/// whatever the start has to tell them, which the log lines above have scrolled past.
+fn print_addresses(config: &Config, report: &StartReport, owner_link: Option<&str>) -> Result<()> {
     println!();
     if let Some(name) = config.project_name() {
         let chat =
             crate::config::chat_url_at(config.server.port, config.server.public_url.as_deref());
-        println!("  chat      {chat}");
-        println!("  console   {}{}", config.browser_url(), brand::CONSOLE_PATH);
-        if matches!(config.provider, ProviderConfig::Local) {
-            println!("  log       {}", crate::config::agent_log_path(name)?.display());
+        let log = match config.provider {
+            ProviderConfig::Local => Some(crate::config::agent_log_path(name)?),
+            ProviderConfig::Remote(_) => None,
+        };
+        let owner = owner_link.map(OwnerLink::Shown);
+        println!("{}", addresses(&chat, log.as_deref(), owner));
+        for warning in &report.warnings {
+            println!("\n  warning: {}", warning.replace('\n', "\n  "));
+        }
+        if let Some(problem) = &report.problem {
+            println!("\n  {name} is not running: {}", problem.replace('\n', "\n  "));
         }
     }
     println!();
