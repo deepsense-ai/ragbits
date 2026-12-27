@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Allow docling releases above 2.65, so that installations can get its security fixes and those of pillow (pillow 13 needs Python 3.11 or newer). Recent docling versions split some documents differently, e.g. a bullet list in a PPTX slide is now one element instead of one per item; pin `docling<2.66` to keep the previous output.
+- Allow ray up to 2.60 and pyarrow up to 23 in the `ray` extra, so that installations can get their security fixes
+- Fix `RayDistributedIngestStrategy` waiting forever under `uv run` when it starts Ray locally and the environment was installed separately (`uv run --no-sync`, or extras from an earlier `uv sync`). If you call `ray.init()` yourself, set `RAY_ENABLE_UV_RUN_RUNTIME_ENV=0` in that case.
 - Run local Unstructured partitioning in a worker thread so ingestion no longer blocks the event loop (#741)
 
 ## 1.6.2 (2026-03-26)

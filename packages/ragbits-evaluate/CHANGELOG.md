@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Known issue: the `relari` extra still installs openai 1.x and litellm 1.80.0, which has known critical vulnerabilities, because `continuous-eval` does not support openai 2. Leave the extra out if you do not need it.
 - Fix: a trial that fails on every retry now gets the worst score for the optimization direction (`-1e16` when maximizing, `1e16` when minimizing) instead of the best, so it is no longer ranked first or reported as the best configuration.
 
 ## 1.6.2 (2026-03-26)
