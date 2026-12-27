@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 import litellm
 
 from ragbits.core.llms import LLM
@@ -70,4 +72,5 @@ def test_from_config_with_router():
     assert llm.api_key == "test_api_key"
     assert isinstance(llm.router, litellm.router.Router)
     assert len(llm.router.model_list) == 2
-    assert llm.router.model_list[0]["model_name"] == "gpt-4o"
+    model_list = cast(list[dict[str, Any]], llm.router.model_list)
+    assert model_list[0]["model_name"] == "gpt-4o"

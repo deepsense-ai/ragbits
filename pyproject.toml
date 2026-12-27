@@ -52,6 +52,12 @@ ragbits-guardrails = {workspace = true}
 ragbits-chat = {workspace = true}
 ragbits-agents = { workspace = true }
 
+[tool.uv]
+# Only affects this repository's lockfile, not the published packages. continuous-eval (the `relari` extra) pins
+# openai<2, which would lock litellm to 1.80.0 with its known critical vulnerabilities. It only uses the chat
+# completions API, which openai 2 did not change.
+override-dependencies = ["openai>=2.20.0,<3.0.0"]
+
 [tool.uv.workspace]
 members = [
     "packages/ragbits",
