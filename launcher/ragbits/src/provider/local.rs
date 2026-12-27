@@ -319,11 +319,7 @@ impl LocalProvider {
         let pid_path = agent_pid_path(&instance.id)?;
         claim_address(&self.ports, instance, record.socket.as_deref(), &pid_path).await?;
 
-        // Revision overrides: unset fields inherit the agent record.
-        let revision = record.revisions.iter().find(|r| r.id == instance.revision);
-        let run_path = revision.and_then(|r| r.path.as_ref()).unwrap_or(&record.path);
-        let command = revision.and_then(|r| r.command.as_ref()).unwrap_or(&record.command);
-        let env_file = revision.and_then(|r| r.env_file.as_ref()).or(record.env_file.as_ref());
+        let (run_path, command, env_file) = launch_settings(record, instance);
         let port = match instance.upstream {
             Upstream::Tcp(port) => port,
             // A socket instance keeps its registered port reserved, and this provider never
@@ -583,10 +579,26 @@ impl LocalProvider {
     /// Wait until every instance answers `/health`, up to the shared startup deadline.
     pub async fn await_healthy(&self, name: &str, record: &ProjectRecord) -> Result<()> {
         let result = self.wait_for_instances(name, record).await;
-        if let Err(err) = &result {
-            self.update_report(|report| report.problem = Some(format!("{err:#}")));
+        // Asked only now: `uv run` may have installed another `rb2` on its way up.
+        let mismatch = crate::routing::instances(name, record).iter().find_map(|instance| {
+            let (path, command, _) = launch_settings(record, instance);
+            crate::rb2_version::mismatch(path, command)
+        });
+        match result {
+            Ok(()) => {
+                if let Some(mismatch) = mismatch {
+                    warn!("{mismatch}");
+                    self.update_report(|report| report.warnings.push(mismatch));
+                }
+                Ok(())
+            }
+            Err(err) => {
+                let mismatch = mismatch.map(|text| format!("\n{text}")).unwrap_or_default();
+                let err = anyhow::anyhow!("{err:#}{mismatch}");
+                self.update_report(|report| report.problem = Some(err.to_string()));
+                Err(err)
+            }
         }
-        result
     }
 
     async fn wait_for_instances(&self, name: &str, record: &ProjectRecord) -> Result<()> {
@@ -656,6 +668,20 @@ impl LocalProvider {
     async fn probe(&self, instance: &crate::routing::Instance) -> Answer {
         probe_instance(&self.client, &instance.upstream, &instance.id, Self::TIMEOUTS.health).await
     }
+}
+
+/// Where an instance runs, its command and its env file. A field its revision leaves unset is the
+/// project's.
+fn launch_settings<'a>(
+    record: &'a ProjectRecord,
+    instance: &crate::routing::Instance,
+) -> (&'a std::path::PathBuf, &'a Vec<String>, Option<&'a String>) {
+    let revision = record.revisions.iter().find(|r| r.id == instance.revision);
+    (
+        revision.and_then(|r| r.path.as_ref()).unwrap_or(&record.path),
+        revision.and_then(|r| r.command.as_ref()).unwrap_or(&record.command),
+        revision.and_then(|r| r.env_file.as_ref()).or(record.env_file.as_ref()),
+    )
 }
 
 /// A wrapper can exit before the server it launched. Reap the wrapper while waiting
