@@ -38,7 +38,7 @@ public() {
         curl -fsS "https://ragbits.dev/recipes/v1/$file" | cmp - "$recipes/$file" || return 1
     done
 }
-for attempt in {1..30}; do
+for _ in {1..30}; do
     if public; then exit 0; fi
     sleep 10
 done

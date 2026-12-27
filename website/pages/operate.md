@@ -54,7 +54,7 @@ Set them for `bash`, not for `curl`: `curl -fsSL <site>/init | UV_NO_MODIFY_PATH
 
 The script asks `<site>/version` for the current release, downloads the CLI and the chat UI from [GitHub Releases](https://github.com/deepsense-ai/ragbits/releases), and compares their SHA-256 with `<site>/versions/v<version>/SHA256SUMS`. On a mismatch it stops before it replaces anything. A new project's lockfile pins the SHA-256 of every Python package.
 
-[Recipes](cli.html) are downloaded too, from `<site>/recipes/v1/`, because they are published between releases. The script shows the ones in `recipes.txt` that fit the release. `ragbits init --recipes` reads `index.json`, downloads each recipe you picked and compares its SHA-256 with the one in the index. A recipe is code that becomes part of your project, so read `recipes/` before you run it.
+[Recipes](cli.html#recipes) are downloaded too, from `<site>/recipes/v1/`, because they are published between releases. The script shows the ones in `recipes.txt` that fit the release. `ragbits init --recipes` reads `index.json`, downloads each recipe you picked and compares its SHA-256 with the one in the index. A recipe is code that becomes part of your project, so read `recipes/` before you run it.
 
 These checksums find a damaged or incomplete download, and a recipe file changed without its index. They do not protect you from someone who controls the site: the index, the checksums and the script come from the same place, over HTTPS. Existing projects are not touched when a recipe is changed or withdrawn, so a fix does not reach them either.
 
