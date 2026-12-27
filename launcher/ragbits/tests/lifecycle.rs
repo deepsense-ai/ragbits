@@ -445,3 +445,79 @@ fn an_rb2_of_another_release_is_reported_with_the_command_that_updates_it() {
     assert!(stderr.contains("exited before becoming healthy"), "{stderr}");
     assert!(stderr.contains("rb2 1.0.0") && stderr.contains("uv add rb2=="), "{stderr}");
 }
+
+/// Run with a terminal for stdout, and return what it showed.
+fn on_a_terminal(mut cmd: Command) -> String {
+    use std::io::Read;
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let (mut master, mut slave) = (0, 0);
+    let null = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { libc::openpty(&mut master, &mut slave, null, null.cast(), null.cast()) },
+        0
+    );
+    // Or the daemon inherits both, and the terminal never closes.
+    for fd in [master, slave] {
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) }, 0);
+    }
+    let (master, slave) = unsafe { (fs::File::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    // Read while it runs: closing the last slave can discard what nobody has read yet.
+    let reader = std::thread::spawn(move || {
+        let (mut master, mut shown, mut chunk) = (master, Vec::new(), [0; 4096]);
+        while let Ok(read @ 1..) = master.read(&mut chunk) {
+            shown.extend_from_slice(&chunk[..read]);
+        }
+        String::from_utf8_lossy(&shown).into_owned()
+    });
+    assert!(cmd.stdout(slave).status().unwrap().success());
+    drop(cmd);
+    reader.join().unwrap()
+}
+
+/// The link that creates the application owner is a credential: a terminal shows it beside the
+/// other addresses, and output that goes anywhere else only says where it is.
+#[test]
+fn a_detached_start_shows_the_owner_link_on_a_terminal_only() {
+    let project = Project::healthy();
+    let shown = on_a_terminal(project.cmd(&["up", "-d", "--wait"]));
+    let link = shown.lines().find_map(|line| line.trim().strip_prefix("owner")).expect("a link");
+    assert!(link.contains("/ragbits/setup?token="), "{shown}");
+    for label in ["chat ", "console ", "log "] {
+        assert!(shown.lines().any(|line| line.trim().starts_with(label)), "no {label}in {shown}");
+    }
+    let token = link.trim().split_once("token=").unwrap().1;
+
+    let piped = String::from_utf8(project.run(&["up", "-d"])).unwrap();
+    assert!(!piped.contains(token), "{piped}");
+    let log = project.0.path().join(".ragbits/state/server.log");
+    let pointer = piped.lines().find(|line| line.contains("one-time link in")).expect("a pointer");
+    assert!(pointer.ends_with(".ragbits/state/server.log"), "{piped}");
+    assert!(fs::read_to_string(log).unwrap().contains(token), "the log it names has the link");
+    assert!(!project.status().to_string().contains(token), "status is no place for it");
+}
+
+#[test]
+fn a_foreground_start_shows_the_owner_link_in_its_summary_and_not_in_its_log_lines() {
+    let project = Project::healthy();
+    let (out, err) = (project.0.path().join("out"), project.0.path().join("err"));
+    let mut launcher = project
+        .cmd(&["up"])
+        .stdout(fs::File::create(&out).unwrap())
+        .stderr(fs::File::create(&err).unwrap())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let summary = loop {
+        let text = fs::read_to_string(&out).unwrap();
+        if text.contains("for 30 minutes") || started.elapsed() > Duration::from_secs(12) {
+            break text;
+        }
+        sleep(Duration::from_millis(50));
+    };
+    unsafe { libc::kill(launcher.id() as i32, libc::SIGINT) };
+    assert!(launcher.wait().unwrap().success());
+    let at = |label: &str| summary.find(label).unwrap_or_else(|| panic!("no {label} in {summary}"));
+    assert!(at("  chat ") < at("  owner "), "{summary}");
+    assert!(summary.contains("/ragbits/setup?token="), "{summary}");
+    assert!(!fs::read_to_string(&err).unwrap().contains("token="));
+}

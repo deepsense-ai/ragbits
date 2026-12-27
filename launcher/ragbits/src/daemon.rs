@@ -7,6 +7,7 @@
 //! particular generation through its private state directory, even after a port edit.
 
 use std::fs::{self, File, OpenOptions};
+use std::io::IsTerminal;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ use tokio::time::{sleep, Instant};
 
 use crate::cli::WaitOptions;
 use crate::provider::{local::Process, remote::RemoteProvider, Timeouts};
+use crate::server::OwnerLink;
 use crate::{brand, config};
 
 const DOWN_DEADLINE: Duration = Duration::from_secs(30);
@@ -99,12 +101,14 @@ struct Record {
 }
 
 impl Record {
+    async fn answer(&self) -> Result<crate::deployment::ProjectAnswer> {
+        crate::deployment::project_answer(self.port, self.owner.pid, &self.generation).await
+    }
+
     async fn status(&self) -> Result<Status> {
         let mut project = self.project.clone();
         let launcher = if self.serving {
-            let answer =
-                crate::deployment::project_answer(self.port, self.owner.pid, &self.generation)
-                    .await?;
+            let answer = self.answer().await?;
             project.state = answer.state;
             project.problem = answer.problem;
             project.warnings = answer.warnings;
@@ -340,8 +344,20 @@ pub async fn up_detached(cfg: config::Config, options: WaitOptions, restart: boo
         brand::BRAND,
         brand::BRAND
     );
+    let link = record.answer().await.ok().and_then(|answer| answer.owner_setup);
+    // Output that is not a terminal often ends up in a CI log, read by more people than may claim
+    // this deployment.
+    let owner = link.as_deref().map(|link| match std::io::stdout().is_terminal() {
+        true => OwnerLink::Shown(link),
+        false => OwnerLink::InLog(&log_path),
+    });
+    let project_log = match &cfg.provider {
+        config::ProviderConfig::Local => Some(config::agent_log_path(&project.name)?),
+        config::ProviderConfig::Remote(_) => None,
+    };
+    println!("\n{}\n", crate::server::addresses(&project.chat_url, project_log.as_deref(), owner));
     for warning in &project.warnings {
-        println!("warning: {warning}");
+        println!("  warning: {}\n", warning.replace('\n', "\n  "));
     }
     if child.is_some() && record.autostart && matches!(state.as_str(), "stopped" | "degraded") {
         bail!(
