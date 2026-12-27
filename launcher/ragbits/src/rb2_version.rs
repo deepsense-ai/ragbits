@@ -9,9 +9,6 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// Where the installer is served when this launcher recorded no site.
-const DEFAULT_SITE: &str = "https://ragbits.dev";
-
 /// A release: `2.0.0-rc.2` in Cargo's spelling, `2.0.0rc2` in Python's.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Release {
@@ -68,6 +65,22 @@ impl fmt::Display for Release {
     }
 }
 
+/// This launcher's version, in Python's spelling.
+pub fn current() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    Release::parse(version).map_or(version.to_string(), |release| release.to_string())
+}
+
+/// Whether this launcher is `required` or newer; `None` when that is not a release.
+pub fn satisfies(required: &str) -> Option<bool> {
+    Some(Release::parse(env!("CARGO_PKG_VERSION"))? >= Release::parse(required)?)
+}
+
+/// The command that updates the launcher from `site`.
+pub fn update_launcher(site: &str) -> String {
+    format!("curl -fsSL {site}/init | bash -s -- --install-only")
+}
+
 /// Both versions and the command that brings them together, when the project in `dir` runs with an
 /// `rb2` of another release. `None` when they match or when that cannot be told.
 pub fn mismatch(dir: &Path, command: &[String]) -> Option<String> {
@@ -75,24 +88,15 @@ pub fn mismatch(dir: &Path, command: &[String]) -> Option<String> {
     if Path::new(command.first()?).file_name()? != "uv" {
         return None;
     }
-    explain(
-        dir,
-        env!("CARGO_PKG_VERSION"),
-        &installed(&environment(dir)?)?,
-        crate::dist::dist_url(),
-    )
+    explain(dir, env!("CARGO_PKG_VERSION"), &installed(&environment(dir)?)?, &crate::dist::site())
 }
 
-fn explain(dir: &Path, launcher: &str, rb2: &str, site: Option<String>) -> Option<String> {
+fn explain(dir: &Path, launcher: &str, rb2: &str, site: &str) -> Option<String> {
     let (launcher, rb2) = (Release::parse(launcher)?, Release::parse(rb2)?);
     let (what, command) = match rb2.cmp(&launcher) {
         std::cmp::Ordering::Equal => return None,
         std::cmp::Ordering::Less => ("Update the project", update_project(dir, &launcher)?),
-        std::cmp::Ordering::Greater => {
-            let site = site.unwrap_or_else(|| DEFAULT_SITE.into());
-            let site = site.split("/versions/").next().unwrap_or(DEFAULT_SITE);
-            ("Update the launcher", format!("curl -fsSL {site}/init | bash -s -- --install-only"))
-        }
+        std::cmp::Ordering::Greater => ("Update the launcher", update_launcher(site)),
     };
     Some(format!(
         "this launcher is version {launcher}, but the project has rb2 {rb2} installed. {what} and \
@@ -241,7 +245,7 @@ mod tests {
             r#"["rb2", "rb2-adapters-pydantic", "httpx>=1"]"#,
             "[[tool.uv.index]]\nname = \"ragbits\"\nurl = \"https://site/versions/v2.0.0rc1/simple/\"\n",
         );
-        let text = explain(site.path(), "2.0.0-rc.2", "2.0.0rc1", None).unwrap();
+        let text = explain(site.path(), "2.0.0-rc.2", "2.0.0rc1", "").unwrap();
         assert!(text.contains("launcher is version 2.0.0rc2"), "{text}");
         assert!(text.contains("rb2 2.0.0rc1"), "{text}");
         assert!(text.ends_with(
@@ -249,17 +253,16 @@ mod tests {
         ));
 
         let pypi = project(r#"["rb2==2.0.0rc1", "rb2-slack[http] >= 2"]"#, "");
-        let text = explain(pypi.path(), "2.0.0-rc.2", "2.0.0rc1", None).unwrap();
+        let text = explain(pypi.path(), "2.0.0-rc.2", "2.0.0rc1", "").unwrap();
         assert!(text.ends_with("uv add rb2==2.0.0rc2 'rb2-slack[http]==2.0.0rc2'"), "{text}");
     }
 
     #[test]
     fn an_older_launcher_is_updated_from_the_site_it_came_from() {
         let dir = project(r#"["rb2"]"#, "");
-        let site = Some("https://site/versions/v2.0.0rc1".to_string());
-        let text = explain(dir.path(), "2.0.0-rc.1", "2.0.0", site).unwrap();
+        let text = explain(dir.path(), "2.0.0-rc.1", "2.0.0", "https://site").unwrap();
         assert!(text.ends_with("curl -fsSL https://site/init | bash -s -- --install-only"));
-        assert!(explain(dir.path(), "2.0.0-rc.2", "2.0.0rc2", None).is_none());
+        assert!(explain(dir.path(), "2.0.0-rc.2", "2.0.0rc2", "").is_none());
     }
 
     #[test]

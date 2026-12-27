@@ -2,12 +2,12 @@
 
 A recipe adds one ability to a project: read attached PDFs, answer from an FAQ. People pick any number of
 them, in the installer or with `ragbits init --recipes a,b`. Each is also a page on the website
-(`recipe-<id>.html`) that shows the same files the command writes. Recipes are embedded in the
-`ragbits` binary at build time, so they always match its version.
+(`recipe-<id>.html`) that shows the same files the command writes. The site publishes the recipes and
+`ragbits init` downloads the ones picked, so a recipe can be added or fixed between releases. Each names the
+oldest Ragbits version it works with in `requires`.
 
 ```text
 recipes/
-  __init__.py                    copied as is; gathers the recipes of a project
   <id>/
     recipe.toml                  the manifest
     page.md                      the website page; it includes the code by reference
@@ -20,6 +20,11 @@ recipes/
 It never replaces `agent.py`, `server.py`, `config.py` or another recipe's files. A directory here is
 a recipe when it holds a `recipe.toml`.
 
+`recipes/__init__.py` belongs to the launcher, not to a recipe: the launcher's own template lines call it, and
+two recipes fetched together must not bring two copies. It is
+[a template](../launcher/ragbits/assets/templates/recipes/__init__.py.tmpl) beside the others. What it calls in a
+module is part of the format.
+
 ## recipe.toml
 
 An unknown key, a missing required key or a wrong type is an error for every consumer.
@@ -30,6 +35,7 @@ An unknown key, a missing required key or a wrong type is an error for every con
 | `title` | string | yes | The name in lists and the page's `<h1>`. At most 22 characters, the installer's column. |
 | `goal` | string | yes | One sentence: what the reader ends up with. The page's lede and description. |
 | `order` | integer | yes | Position in lists, unique. Leave gaps of 10. |
+| `requires` | string | yes | The oldest Ragbits version it works with, such as `2.0.0rc3`: a release, not a range. Raise it when the recipe uses something newer. |
 | `frameworks` | list of strings | yes | The frameworks it works with, from the ones `init` offers. Always includes `pydantic_ai`, whose test model runs it offline. |
 | `dependencies` | list of strings | yes, may be `[]` | Extra requirements for `pyproject.toml`, such as `rb2-slack`. |
 | `extensions` | list of strings | yes, may be `[]` | Every extension id the recipe needs. Each adds `rb2-<id>`, with `_` written as `-`, and the file `init` has for it, if any. |
@@ -47,7 +53,7 @@ An unknown key, a missing required key or a wrong type is an error for every con
 
 ## The module
 
-A module may define four names. [`__init__.py`](__init__.py) gathers them.
+A module may define four names. `recipes/__init__.py` gathers them.
 
 | Name | What it is |
 | --- | --- |
@@ -58,7 +64,8 @@ A module may define four names. [`__init__.py`](__init__.py) gathers them.
 
 - One module per recipe, readable from top to bottom. It does not import another recipe.
 - Read variables as `config.<name>`, never `os.environ`.
-- Data files are UTF-8 text, found with `Path(__file__).with_name("<module>_data")`. No dotfiles.
+- Data files are UTF-8 text, found with `Path(__file__).with_name("<module>_data")`. No dotfiles. Names use only
+  ASCII letters, digits, `.`, `-` and `_`, and no two differ only in case.
 - There are no placeholders: files are copied unchanged.
 
 ## Combining recipes
@@ -153,28 +160,72 @@ says that its replies are a demo. It knows no recipe by name, and a recipe suppl
 
 So a lookup tool that takes one text shows its real result offline.
 
+## What the site publishes
+
+Under `<site>/recipes/v1/`. `v1` is the version of this format. A change that a launcher already in use would
+refuse, such as a new manifest key, is published under `v2`, and `v1` stays for the older launchers. Only
+`index.json` may gain keys: a launcher ignores the ones it does not know there.
+
+`index.json`:
+
+```json
+{"format": 1, "recipes": [{"id": "help-centre", "title": "...", "goal": "...", "order": 20,
+  "frameworks": ["pydantic_ai"], "explain": ["..."], "outfit": "support", "requires": "2.0.0rc2",
+  "file": "help-centre-0123456789abcdef.json", "sha256": "0123456789abcdef...", "size": 4321}]}
+```
+
+`file` is `<id>-<first 16 hex digits of sha256>.json`, next to the index. It never changes once published: a
+fixed recipe is a new file and a new index. `sha256` and `size` are those of its bytes. Neither the index nor
+a recipe may be larger than 1 MiB (1,048,576 bytes).
+
+`recipes.txt` beside it is the same list as plain lines, for the shell installer.
+
+A recipe file:
+
+```json
+{"format": 1, "id": "help-centre", "manifest": {"id": "help-centre", "...": "all of recipe.toml"},
+  "files": {"recipes/help_centre.py": "...", "recipes/help_centre_data/faq.md": "..."}}
+```
+
+`files` holds the module and its data by their path in the project, as UTF-8 text. It does not hold
+`recipe.toml`, `page.md` or `recipes/__init__.py`.
+
+**What the checksum does not do.** It finds a damaged download, and a file that does not belong to this index.
+It does not protect against a compromised site, which would publish a matching checksum. A recipe is
+code that runs on the user's machine, trusted exactly as far as the site and its HTTPS connection are.
+
 ## What each consumer does
 
 **Launcher** (`ragbits init --recipes a,b`)
 
-- Embeds this directory the way `skills.rs` embeds `skills/`, and adds it to `build.rs`. Skips dotfiles,
-  `__pycache__` and `*.pyc`, which the embedding would otherwise pick up from a checkout.
-- Takes the list with `--name` and `--framework`, drops repeats, and prints the required variables at the end.
+- Reads `<site>/recipes/v1`, where `<site>` is the one its packages come from, or `https://ragbits.dev`.
+  `RAGBITS_RECIPES_URL` replaces the whole address. Without that, a source checkout (`RAGBITS_REPO`, or one
+  around the binary or the working directory) is read from its `recipes/` instead, and `requires` is not compared:
+  the packages come from the same checkout.
+- Downloads over HTTPS only, or HTTP from this machine. Follows no redirect, not even within the site. Stops at the
+  size limit and after 20 seconds.
+- Checks size and checksum, then the manifest and every path against this file, and only then writes the
+  first project file. A refused recipe leaves nothing behind.
+- Takes the list with `--name` and `--framework`, and drops repeats. At the end it prints where the recipes came
+  from and the required variables.
 - Checks every file for a collision before writing the first, as `init` does now.
 - Rejects an unknown id (listing each id and goal), a recipe that does not support the framework (naming
-  the ones that do), and anything this file calls an error.
-- Validates the embedded set in a unit test, so a bad recipe fails the build and not a user.
+  the ones that do), one that needs a newer version (naming both and the command to update), and anything this file
+  calls an error. The wizard does not offer a recipe that needs a newer version.
+- Contacts nothing for recipes without `--recipes`. When the list cannot be read, the wizard says so in one line and
+  goes on without the question, and `--recipes` fails.
+- Holds this directory to these rules in its unit tests, so a bad recipe fails CI and not a user.
 
 **Installer** (`website/init`)
 
-- Asks before the CLI is installed, so it cannot ask the CLI. The site build writes `id`, `title`,
-  `frameworks`, `explain` and `outfit` into the script, or the script lists them and a test holds the
-  list to the manifests.
+- Asks before the CLI is installed, so it cannot ask the CLI. It shows `title`, `explain` and `outfit` from what the
+  site publishes. The launcher downloads and checks the recipe itself.
 - Lists recipes in `order`, dims those without the chosen framework, and passes the ids to `--recipes`.
 - Falls back to the plain rabbit for an outfit it does not know. A test fails on one.
 
 **Website** (`bin/build_website.py`)
 
+- Publishes `recipes/v1/` as above, from this directory, and keeps the recipe files an older index may still name.
 - Writes `recipe-<id>.html` from the `doc` layout, with `Recipe` as the eyebrow. Lists recipes in
   `order` in the sidebar, adds Previous / Next, and rebuilds when a file here changes.
 - Escapes included files as code. Does not run Markdown on them.

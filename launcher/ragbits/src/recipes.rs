@@ -1,16 +1,17 @@
 //! Recipes: the abilities `ragbits init --recipes a,b` adds to a new project. The format, and every
-//! rule checked here, is `recipes/README.md`; the directory is embedded at build time, so the recipes a
-//! binary writes are the ones it was built with.
+//! rule checked here, is `recipes/README.md`. `recipe_source` says where they come from.
 
-use std::path::Path;
+use std::collections::BTreeMap;
 
 use anyhow::{bail, ensure, Context, Result};
-use include_dir::{include_dir, Dir};
 use serde::Deserialize;
 
-use crate::scaffold::{framework_display, FRAMEWORKS};
+use crate::rb2_version;
+use crate::scaffold::FRAMEWORKS;
 
-static RECIPES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../recipes");
+/// `recipes/__init__.py`, which gathers the modules beside it. The launcher's, not a recipe's: its own
+/// template lines call it.
+const GATHER: &str = include_str!("../assets/templates/recipes/__init__.py.tmpl");
 
 /// Ends each template line that only a project with recipes gets.
 const WITH_RECIPES: &str = "  # ragbits:recipes";
@@ -20,14 +21,16 @@ const WITHOUT_RECIPES: &str = "  # ragbits:no-recipes";
 /// The most conversation starters a project's landing page gets from its recipes.
 const MAX_STARTERS: usize = 4;
 
-/// A `recipe.toml`.
+/// A `recipe.toml`, and the files that come with it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
     pub id: String,
     pub title: String,
     pub goal: String,
-    order: i64,
+    pub order: i64,
+    /// The oldest Ragbits version it works with.
+    pub requires: String,
     pub frameworks: Vec<String>,
     dependencies: Vec<String>,
     extensions: Vec<String>,
@@ -37,6 +40,9 @@ pub struct Recipe {
     welcome: Welcome,
     #[serde(default)]
     env: Vec<EnvVar>,
+    /// By their path in the project.
+    #[serde(skip)]
+    pub files: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -68,37 +74,48 @@ impl Recipe {
         self.id.replace('-', "_")
     }
 
-    /// The files the recipe adds, by their path in the project.
-    fn files(&self) -> Result<Vec<(String, &'static [u8])>> {
-        let folder =
-            RECIPES.get_dir(&self.id).with_context(|| format!("no recipe folder {:?}", self.id))?;
-        let (main, data) = (format!("{}.py", self.module()), format!("{}_data/", self.module()));
-        let mut files = Vec::new();
-        for (path, contents) in walk(folder) {
-            let relative = path.strip_prefix(&format!("{}/", self.id)).unwrap_or(&path);
-            if matches!(relative, "recipe.toml" | "page.md") {
-                continue;
-            }
+    /// Refuse any file but the module and its data. The paths may come from the network.
+    fn check_files(&self) -> Result<()> {
+        let main = format!("recipes/{}.py", self.module());
+        let data = format!("recipes/{}_data/", self.module());
+        let plain = |part: &str| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        };
+        let mut seen: Vec<String> = Vec::new();
+        for path in self.files.keys() {
+            let allowed = *path == main || path.strip_prefix(&data).is_some();
             ensure!(
-                relative == main || relative.starts_with(&data),
-                "recipe {:?} may add only {main} and {data}, not {relative}",
+                allowed && path.split('/').all(plain),
+                "recipe {:?} may add only {main} and {data}, not {path:?}",
                 self.id
             );
-            files.push((format!("recipes/{relative}"), contents));
+            // Some file systems ignore case.
+            let lower = path.to_ascii_lowercase();
+            let clash = seen.iter().find(|other| {
+                **other == lower
+                    || lower.starts_with(&format!("{other}/"))
+                    || other.starts_with(&format!("{lower}/"))
+            });
+            ensure!(clash.is_none(), "{path:?} and {:?} cannot both be written", clash.unwrap());
+            seen.push(lower);
         }
-        ensure!(
-            files.iter().any(|(path, _)| *path == format!("recipes/{main}")),
-            "recipe {:?} has no {main}",
-            self.id
-        );
-        Ok(files)
+        ensure!(self.files.contains_key(&main), "recipe {:?} has no {main}", self.id);
+        Ok(())
     }
 
-    fn check(&self) -> Result<()> {
-        let id_ok = self.id.starts_with(|c: char| c.is_ascii_lowercase())
-            && !self.id.ends_with('-')
-            && self.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-        ensure!(id_ok, "id {:?} is not [a-z][a-z0-9-]* without a hyphen at the end", self.id);
+    pub fn check(&self) -> Result<()> {
+        ensure!(
+            valid_id(&self.id),
+            "id {:?} is not [a-z][a-z0-9-]* without a hyphen at the end",
+            self.id
+        );
+        ensure!(
+            rb2_version::satisfies(&self.requires).is_some(),
+            "requires {:?} is not a version such as 2.0.0rc3",
+            self.requires
+        );
         // Both are written into the installer's shell script.
         let plain = |text: &str| {
             text.chars()
@@ -109,7 +126,16 @@ impl Recipe {
         for line in &self.explain {
             ensure!(line.len() <= 48 && plain(line), "explain line {line:?}");
         }
-        ensure!(!self.goal.trim().is_empty() && !self.outfit.is_empty(), "goal or outfit is empty");
+        ensure!(one_line(&self.goal) && valid_id(&self.outfit), "goal or outfit");
+        for id in &self.extensions {
+            ensure!(valid_id(&id.replace('_', "-")), "extension {id:?}");
+        }
+        for requirement in &self.dependencies {
+            ensure!(
+                one_line(requirement) && !distribution(requirement).is_empty(),
+                "dependency {requirement:?}"
+            );
+        }
         for framework in &self.frameworks {
             ensure!(
                 FRAMEWORKS.iter().any(|(id, _, _)| id == framework),
@@ -142,8 +168,7 @@ impl Recipe {
                 "the description of {name} does not fit a docstring"
             );
         }
-        self.files()?;
-        Ok(())
+        self.check_files()
     }
 
     pub fn supports(&self, framework: &str) -> bool {
@@ -151,68 +176,24 @@ impl Recipe {
     }
 }
 
+/// `[a-z][a-z0-9-]*` without a hyphen at the end.
+pub fn valid_id(id: &str) -> bool {
+    id.starts_with(|c: char| c.is_ascii_lowercase())
+        && !id.ends_with('-')
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Text that stays on its line, in a file and in a terminal.
 fn one_line(text: &str) -> bool {
-    !text.trim().is_empty() && !text.contains(['\n', '\r'])
+    !text.trim().is_empty() && !text.contains(char::is_control)
 }
 
-/// Every file under `dir` by its path in `recipes/`, without what a checkout leaves there.
-fn walk(dir: &'static Dir<'static>) -> Vec<(String, &'static [u8])> {
-    let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let mut files: Vec<_> = dir
-        .files()
-        .filter(|file| !name(file.path()).starts_with('.') && !name(file.path()).ends_with(".pyc"))
-        .map(|file| (file.path().to_string_lossy().replace('\\', "/"), file.contents()))
-        .collect();
-    for sub in dir.dirs() {
-        if !name(sub.path()).starts_with('.') && name(sub.path()) != "__pycache__" {
-            files.extend(walk(sub));
-        }
-    }
-    files
-}
-
-fn parse(folder: &str, manifest: &str) -> Result<Recipe> {
-    let recipe: Recipe = toml::from_str(manifest)?;
+/// A recipe from its folder's name, its `recipe.toml` and its files.
+pub fn parse(folder: &str, manifest: &str, files: BTreeMap<String, String>) -> Result<Recipe> {
+    let recipe = Recipe { files, ..toml::from_str(manifest)? };
     ensure!(recipe.id == folder, "id {:?} is not the folder's name", recipe.id);
     recipe.check()?;
     Ok(recipe)
-}
-
-/// Every embedded recipe, in list order.
-pub fn all() -> Result<Vec<Recipe>> {
-    let mut recipes = Vec::new();
-    for dir in RECIPES.dirs() {
-        let Some(manifest) = dir.get_file(dir.path().join("recipe.toml")) else { continue };
-        let folder = dir.path().to_string_lossy();
-        let text = manifest.contents_utf8().context("recipe.toml is not UTF-8")?;
-        recipes.push(parse(&folder, text).with_context(|| format!("recipe {folder:?}"))?);
-    }
-    recipes.sort_by_key(|recipe| recipe.order);
-    Ok(recipes)
-}
-
-/// Parse a comma-separated `--recipes` list, dropping repeats and refusing an unknown recipe or one
-/// that does not work with `framework`. The result is in list order, whatever order was typed.
-pub fn choose(list: &str, framework: &str) -> Result<Vec<Recipe>> {
-    let mut known = all()?;
-    let ids: Vec<&str> = list.split(',').map(str::trim).filter(|id| !id.is_empty()).collect();
-    for id in &ids {
-        let Some(recipe) = known.iter().find(|recipe| recipe.id == *id) else {
-            let offered: String =
-                known.iter().map(|r| format!("\n  {}: {}", r.id, r.goal)).collect();
-            bail!("unknown recipe {id:?}; ragbits init offers:{offered}");
-        };
-        if !recipe.supports(framework) {
-            bail!(
-                "recipe {id:?} does not support {} ({framework}); it works with {}",
-                framework_display(framework),
-                recipe.frameworks.join(", ")
-            );
-        }
-    }
-    known.retain(|recipe| ids.contains(&recipe.id.as_str()));
-    check_together(&known)?;
-    Ok(known)
 }
 
 /// The distribution a requirement such as `Rb2_Slack[socket]>=1` names, in its normal form.
@@ -225,7 +206,7 @@ fn distribution(requirement: &str) -> String {
         .collect()
 }
 
-fn check_together(recipes: &[Recipe]) -> Result<()> {
+pub fn check_together(recipes: &[Recipe]) -> Result<()> {
     let mut requirements: Vec<String> = Vec::new();
     let mut variables: Vec<&EnvVar> = Vec::new();
     for recipe in recipes {
@@ -298,16 +279,14 @@ pub fn required(recipes: &[Recipe]) -> Vec<&EnvVar> {
 }
 
 /// The `recipes/` package of the project; empty when none was picked.
-pub fn files(recipes: &[Recipe]) -> Result<Vec<(String, &'static [u8])>> {
+pub fn files(recipes: &[Recipe]) -> Vec<(&str, &str)> {
     if recipes.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let gather = RECIPES.get_file("__init__.py").context("recipes/__init__.py is not embedded")?;
-    let mut files = vec![("recipes/__init__.py".to_string(), gather.contents())];
-    for recipe in recipes {
-        files.extend(recipe.files()?);
-    }
-    Ok(files)
+    let added = recipes.iter().flat_map(|recipe| &recipe.files);
+    std::iter::once(("recipes/__init__.py", GATHER))
+        .chain(added.map(|(path, text)| (path.as_str(), text.as_str())))
+        .collect()
 }
 
 /// Keep the template lines meant for this project, without their markers.
@@ -428,12 +407,14 @@ pub fn env_example(rendered: &str, config: &str, recipes: &[Recipe]) -> Result<S
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::recipe_source::tests::shipped_recipes;
 
-    const MANIFEST: &str = r#"
+    pub const MANIFEST: &str = r#"
 id = "help-centre"
 title = "Help centre"
 goal = "A goal."
 order = 5
+requires = "2.0.0rc1"
 frameworks = ["pydantic_ai"]
 dependencies = ["httpx>=0.27"]
 extensions = ["auth_google", "search"]
@@ -462,13 +443,17 @@ secret = true
 
     /// A recipe that uses every part of the manifest, which no shipped one does.
     pub fn sample() -> Recipe {
-        parse("help-centre", MANIFEST).expect("the sample is valid")
+        parse("help-centre", MANIFEST, module()).expect("the sample is valid")
+    }
+
+    fn module() -> BTreeMap<String, String> {
+        BTreeMap::from([("recipes/help_centre.py".into(), "TOOLS = []\n".into())])
     }
 
     /// Every selection the contract asks for: each recipe, each pair, and all of them.
     pub fn selections(framework: &str) -> Vec<Vec<Recipe>> {
         let offered: Vec<Recipe> =
-            all().unwrap().into_iter().filter(|recipe| recipe.supports(framework)).collect();
+            shipped_recipes().into_iter().filter(|recipe| recipe.supports(framework)).collect();
         let mut picked: Vec<Vec<Recipe>> = offered.iter().map(|r| vec![r.clone()]).collect();
         for (at, first) in offered.iter().enumerate() {
             picked.extend(offered[at + 1..].iter().map(|r| vec![first.clone(), r.clone()]));
@@ -478,8 +463,8 @@ secret = true
     }
 
     #[test]
-    fn every_embedded_recipe_is_valid_alone_and_with_the_others() {
-        let recipes = all().expect("every manifest and folder follows recipes/README.md");
+    fn every_shipped_recipe_is_valid_alone_and_with_the_others() {
+        let recipes = shipped_recipes();
         assert!(!recipes.is_empty());
         check_together(&recipes).expect("the whole set can be picked at once");
         let sources = include_str!("../assets/templates/pyproject.toml.tmpl");
@@ -501,6 +486,11 @@ secret = true
             ("order = 5", "order = 5\ncolour = \"red\""),
             ("order = 5", ""),
             ("order = 5", "order = \"5\""),
+            ("\"2.0.0rc1\"", "\"soon\""),
+            ("\"support\"", "\"../x\""),
+            ("\"search\"", "\"../search\""),
+            ("httpx>=0.27", ">=0.27"),
+            ("A goal.", "A \\u001b[2J goal."),
             ("id = \"help-centre\"", "id = \"other\""),
             ("title = \"Help centre\"", "title = \"Help centre for everyone\""),
             ("title = \"Help centre\"", "title = \"Help $centre\""),
@@ -515,28 +505,9 @@ secret = true
         ] {
             let manifest = MANIFEST.replacen(valid, broken, 1);
             assert_ne!(manifest, MANIFEST, "{valid:?} is not in the sample");
-            assert!(parse("help-centre", &manifest).is_err(), "accepted {broken:?}");
+            assert!(parse("help-centre", &manifest, module()).is_err(), "accepted {broken:?}");
         }
-    }
-
-    #[test]
-    fn choosing_drops_repeats_and_sorts_and_refuses_with_the_way_out() {
-        let ids = |list: &str| -> Vec<String> {
-            choose(list, "pydantic_ai").unwrap().into_iter().map(|recipe| recipe.id).collect()
-        };
-        assert_eq!(
-            ids(" help-centre,chat-with-pdfs ,help-centre,"),
-            ["chat-with-pdfs", "help-centre"]
-        );
-        assert!(ids("").is_empty());
-
-        let refusal = choose("help-centre,nope", "pydantic_ai").unwrap_err().to_string();
-        assert!(refusal.contains("\"nope\""), "{refusal}");
-        for recipe in all().unwrap() {
-            assert!(refusal.contains(&format!("{}: {}", recipe.id, recipe.goal)), "{refusal}");
-        }
-        let refusal = choose("help-centre", "pi").unwrap_err().to_string();
-        assert!(refusal.contains("pi") && refusal.contains("pydantic_ai"), "{refusal}");
+        assert!(parse("help-centre", MANIFEST, BTreeMap::new()).is_err(), "no module");
     }
 
     #[test]

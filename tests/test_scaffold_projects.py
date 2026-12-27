@@ -105,7 +105,7 @@ def _recipe_files(recipe: str) -> dict[str, Path]:
 def _add_recipes(project: Path, picked: list[str]) -> None:
     """The files and the manifest values, as `recipes::files` and `recipes::config` add them."""
     manifests = [RECIPES[recipe] for recipe in RECIPES if recipe in picked]
-    copied = {"__init__.py": REPO_ROOT / "recipes/__init__.py"}
+    copied = {"__init__.py": TEMPLATES / "recipes/__init__.py.tmpl"}
     for recipe in picked:
         copied |= _recipe_files(recipe)
     for name, source in copied.items():

@@ -16,6 +16,9 @@ use anyhow::{bail, Result};
 
 use crate::{brand, scaffold};
 
+/// Where the installer is served when this launcher recorded no site.
+const DEFAULT_SITE: &str = "https://ragbits.dev";
+
 /// The site this launcher installs from, without a trailing slash: `RAGBITS_DIST_URL`, else the one
 /// `/init` recorded in `<data dir>/ragbits/dist-url` — the website that served it. `None` for a
 /// binary built from a checkout and never installed.
@@ -26,6 +29,12 @@ pub fn dist_url() -> Option<String> {
         .or_else(recorded)
         .map(|url| url.trim().trim_end_matches('/').to_string())
         .filter(|url| !url.is_empty())
+}
+
+/// The root of that site, whichever release's packages it names, or ragbits's own site.
+pub fn site() -> String {
+    let url = dist_url().unwrap_or_else(|| DEFAULT_SITE.into());
+    url.split("/versions/").next().unwrap_or(DEFAULT_SITE).to_string()
 }
 
 /// `$XDG_DATA_HOME/ragbits`, or `~/.local/share/ragbits` — the same on macOS, because that is where the
