@@ -26,7 +26,13 @@ version = "0.1.0"
 description = "{title} — a ragbits extension"
 readme = "README.md"
 requires-python = ">=3.10"
+keywords = ["ragbits", "ragbits-extension"]
 dependencies = ["rb2", "rb2-db", "fastapi>=0.115"]
+
+# Links for the package's PyPI page. Fill them in before you publish.
+# [project.urls]
+# Documentation = "https://..."
+# Source = "https://..."
 
 [project.entry-points."rb2.extensions"]
 {id} = "rb2.{id}:extension"
@@ -267,7 +273,13 @@ version = "0.1.0"
 description = "{title} — a provider for the ragbits {host} extension"
 readme = "README.md"
 requires-python = ">=3.10"
+keywords = ["ragbits", "ragbits-{host_dash}"]
 dependencies = ["rb2-{host_dash}"]
+
+# Links for the package's PyPI page. Fill them in before you publish.
+# [project.urls]
+# Documentation = "https://..."
+# Source = "https://..."
 
 # A provider plugs into one extension, never into core.
 [project.entry-points."rb2.{host}.providers"]
