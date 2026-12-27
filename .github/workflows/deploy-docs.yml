@@ -3,9 +3,14 @@ name: Deploy documentation
 on:
   workflow_dispatch:
     inputs:
+      publish:
+        description: The site of a release, or only the recipes on this branch
+        type: choice
+        options: [site, recipes]
+        default: site
       run_id:
-        description: Successful Packages run for a published v2 tag
-        required: true
+        description: Site only. Successful Packages run for a published v2 tag
+        required: false
       manifest_sha256:
         description: Leave blank to preview. Enter the reviewed preview digest to deploy.
         required: false
@@ -18,7 +23,7 @@ concurrency: ragbits-dev-deployment
 
 jobs:
   build:
-    if: github.repository == 'deepsense-ai/ragbits' && (github.ref == 'refs/heads/v2' || startsWith(github.ref, 'refs/tags/v2.'))
+    if: inputs.publish == 'site' && github.repository == 'deepsense-ai/ragbits' && (github.ref == 'refs/heads/v2' || startsWith(github.ref, 'refs/tags/v2.'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -95,8 +100,87 @@ jobs:
       - name: Promote the verified site through Cloud CDN
         env:
           PROJECT: ${{ vars.GCP_PROJECT }}
-        run: deploy/site/promote.sh dist/public
+        run: |
+          deploy/site/promote.sh dist/public
+          echo "Now run this workflow again with publish=recipes: recipes that need this release are not offered until then." >> "$GITHUB_STEP_SUMMARY"
 
   check:
     needs: deploy
     uses: ./.github/workflows/check-site.yml
+
+  # Recipes change between releases. From the branch only: a tag would bring back old ones.
+  build-recipes:
+    if: inputs.publish == 'recipes' && github.repository == 'deepsense-ai/ragbits' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          enable-cache: false
+      - name: Build the recipes for the release people install today
+        run: |
+          set -euo pipefail
+          release=$(curl -fsS --retry 3 https://ragbits.dev/version)
+          [[ "$release" =~ ^2\.[0-9]+\.[0-9]+(rc[0-9]+)?$ ]]
+          git fetch --depth 1 origin "refs/tags/v$release:refs/tags/v$release"
+          uv run --no-project --python 3.12 python bin/recipe_files.py --release "$release" --out dist/recipes
+          echo "RELEASE=$release" >> "$GITHUB_ENV"
+          echo "DIGEST=$(deploy/site/manifest.sh dist/recipes)" >> "$GITHUB_ENV"
+      - name: Scan the upload directory
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks dir --redact "$GITHUB_WORKSPACE/dist/recipes"
+      # Uploaded before the check below runs any recipe. A failed check stops the deployment.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ragbits-recipes
+          path: dist/recipes
+          if-no-files-found: error
+      - name: Check each recipe with the released packages
+        run: deploy/site/check_recipes.sh dist/recipes "$RELEASE"
+      - name: Summarise the preview
+        run: |
+          echo "Recipe manifest for v$RELEASE is $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          jq -r 'if .recipes == [] then "No recipe fits this release: the lists are empty." else empty end' dist/recipes/index.json >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.recipes[] | "- \(.id), needs \(.requires): \(.file)"' dist/recipes/index.json >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-recipes:
+    needs: build-recipes
+    if: inputs.manifest_sha256 != ''
+    runs-on: ubuntu-latest
+    environment: documentation
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy/site
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ragbits-recipes
+          path: dist/recipes
+      - name: Verify the reviewed recipes
+        env:
+          MANIFEST: ${{ inputs.manifest_sha256 }}
+        run: |
+          [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+          test "$(deploy/site/manifest.sh dist/recipes)" = "$MANIFEST"
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.GCP_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+      - name: Publish the verified recipes through Cloud CDN
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT }}
+        run: deploy/site/promote_recipes.sh dist/recipes

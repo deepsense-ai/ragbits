@@ -26,20 +26,15 @@ import argparse
 import html
 import re
 import shutil
-import sys
 import xml.etree.ElementTree as etree
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import markdown
+import recipe_files
 from markdown.extensions import Extension
 from markdown.preprocessors import Preprocessor
 from markdown.treeprocessors import Treeprocessor
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 WEBSITE = ROOT / "website"
@@ -171,34 +166,6 @@ def build_page(path: Path) -> str:
     return fill(layout.read_text(), values, path)
 
 
-#: The limits recipes/README.md sets: what fits beside the rabbit and in the list at 72 columns, and
-#: printable ASCII.
-RECIPE_TEXT = r'[^\x00-\x1f\x7f-\U0010ffff|\\`$"]'
-RECIPE_FIELDS = {"id": "[a-z][a-z0-9-]*", "outfit": "[a-z][a-z0-9-]*", "title": RECIPE_TEXT + "{1,22}"}
-
-
-def recipe_list(recipes: Path) -> str:
-    """The `recipes.txt` the installer offers from: `id|frameworks|outfit|title|line|line...`, in `order`."""
-    rows = []
-    for path in recipes.glob("*/recipe.toml"):
-        data = tomllib.loads(path.read_text())
-        try:
-            order, frameworks, explain = data["order"], data["frameworks"], data["explain"]
-            bad = [key for key, pattern in RECIPE_FIELDS.items() if not re.fullmatch(pattern, data[key])]
-        except KeyError as error:
-            raise ValueError(f"{path}: the installer needs {error}") from None
-        if data["id"] != path.parent.name:
-            bad.append("id")
-        if not frameworks or not all(re.fullmatch("[a-z_]+", name) for name in frameworks):
-            bad.append("frameworks")
-        if len(explain) not in (2, 3) or not all(re.fullmatch(RECIPE_TEXT + "{1,48}", line) for line in explain):
-            bad.append("explain")
-        if bad:
-            raise ValueError(f"{path}: the installer cannot show {', '.join(bad)}; see recipes/README.md")
-        rows.append((order, "|".join([data["id"], ",".join(frameworks), data["outfit"], data["title"], *explain])))
-    return "".join(row + "\n" for _, row in sorted(rows))
-
-
 def sources() -> list[Path]:
     return sorted([*PAGES.glob("*.md"), *PAGES.glob("*.html")])
 
@@ -231,7 +198,12 @@ def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = N
         target = out / skill.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(skill, target)
-    (out / "recipes.txt").write_text(recipe_list(RECIPES))
+    shutil.rmtree(out / "recipes", ignore_errors=True)
+    if RECIPES.is_dir():
+        # For a preview or a self-hosted site: what this checkout's launcher accepts. ragbits.dev gets
+        # its recipes from deploy-docs.yml instead.
+        version = re.search(r'^version = "(.+)"', (ROOT / "pyproject.toml").read_text(), re.M)[1]
+        recipe_files.build(RECIPES, out / "recipes/v1", version)
     for entry in WEBSITE.iterdir():
         if entry.name in NOT_STATIC or entry.name.startswith("."):
             continue
@@ -252,7 +224,7 @@ def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = N
 
 def newest_source() -> float:
     """The latest modification time of what a build reads, to tell whether it is stale."""
-    files = [*WEBSITE.rglob("*"), *RECIPES.glob("*/recipe.toml")]
+    files = [*WEBSITE.rglob("*"), *RECIPES.rglob("*")]
     return max(path.stat().st_mtime for path in files if path.is_file())
 
 

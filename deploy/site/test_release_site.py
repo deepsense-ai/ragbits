@@ -1,15 +1,43 @@
 """Offline regression checks for the public inputs and the site routing."""
 
+import json
 import os
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import live_check
 import release_site
 import routes
 import url_map
+
+#: The gcloud commands promote_recipes.sh uses, on a directory. Records what it writes, in order.
+GCLOUD = r"""#!/usr/bin/env bash
+set -euo pipefail
+clobber=1 paths=()
+for arg in "$@"; do
+  case "$arg" in
+    --no-clobber) clobber=0 ;;
+    --*) ;;
+    *) paths+=("${arg/#gs:\/\/bucket-name/$BUCKET}") ;;
+  esac
+done
+case "$*" in
+  "compute backend-buckets describe "*) echo bucket-name ;;
+  "compute url-maps describe "*) cat "$STATE/map.json" ;;
+  "compute url-maps invalidate-cdn-cache "*) echo invalidate >> "$STATE/log" ;;
+  "storage cp "*)
+    source=${paths[2]} dest=${paths[3]}
+    [ ! -d "$dest" ] || dest="$dest/$(basename "$source")"
+    if [ "$clobber" = 1 ] || [ ! -e "$dest" ]; then
+      cp "$source" "$dest"
+      case "$dest" in "$BUCKET"/*) basename "$dest" >> "$STATE/log" ;; esac
+    fi ;;
+  *) exit 2 ;;
+esac
+"""
 
 
 class SiteTests(unittest.TestCase):
@@ -83,14 +111,16 @@ download_release .
                 self.assertIn(f"{home}/.local/bin/ragbits", result.stdout)
                 self.assertEqual(os.listdir(home), [])
 
-    def test_recipes_come_from_the_installed_release(self):
+    def test_recipes_fit_the_installed_release(self):
         template = (release_site.ROOT / "website/init").read_text().replace("@DIST_URL@", release_site.ORIGIN)
         script = template.replace("@ARTIFACT_SOURCE@", "github").removesuffix('main "$@"\n')
         script += r"""
 curl() {
   case "$*" in
-    *" https://ragbits.dev/version") echo 2.0.0rc3 ;;
-    *" https://ragbits.dev/versions/v2.0.0rc3/recipes.txt") echo "demo|pydantic_ai|reader|Demo|A|B" ;;
+    *" https://ragbits.dev/version") echo "$VERSION" ;;
+    *" https://ragbits.dev/recipes/v1/recipes.txt")
+        echo "demo|2.0.0rc3|pydantic_ai|reader|Demo|A|B"
+        echo "newer|2.0.0|pydantic_ai|reader|Newer|A|B" ;;
     *) return 7 ;;
   esac
 }
@@ -99,12 +129,17 @@ main
         with tempfile.TemporaryDirectory() as home:
             env = {"HOME": home, "PATH": "/usr/bin:/bin", "RAGBITS_INIT_PLAIN": "1", "RAGBITS_INIT_NO_AGENT": "1"}
             env["RAGBITS_INIT_FRAMEWORK"] = "pydantic_ai"
-            for recipes, expected in [("demo", "the installer failed"), ("other", "this release has: demo")]:
+            for version, recipes, expected in [
+                ("2.0.0rc3", "demo", "the installer failed"),
+                ("2.0.0rc3", "other", "on offer for this release: demo)"),
+                # The lists went live before the release that can use them.
+                ("2.0.0rc2", "demo", "on offer for this release: none)"),
+            ]:
                 result = subprocess.run(
                     ["bash", "-s"],
                     input=script,
                     cwd=home,
-                    env=env | {"RAGBITS_INIT_RECIPES": recipes},
+                    env=env | {"RAGBITS_INIT_RECIPES": recipes, "VERSION": version},
                     capture_output=True,
                     text=True,
                     start_new_session=True,
@@ -146,9 +181,12 @@ main
             live = routes.promote(live, "example", letter * 40, "2.0.0rc2", letter * 64)
             self.assertNotIn("status", live)
             self.assertEqual(
-                [t["path"] for t in live["tests"] if "expectedOutputUrl" not in t], ["/versions/v2.0.0rc2/SHA256SUMS"]
+                [t["path"] for t in live["tests"] if "expectedOutputUrl" not in t],
+                ["/versions/v2.0.0rc2/SHA256SUMS", "/recipes/v1/index.json", "/recipes/v1/recipes.txt"],
             )
-            self.assertEqual(len(rules), 10)
+            self.assertEqual(len(rules), 11)
+            self.assertEqual([m["prefixMatch"] for m in rules[10]["matchRules"]], ["/recipes/"])
+            self.assertNotIn("routeAction", rules[10])
             self.assertEqual(rules[4]["routeAction"]["urlRewrite"]["pathPrefixRewrite"], old + "/wheels/")
             self.assertEqual(
                 rules[8]["routeAction"]["urlRewrite"]["pathTemplateRewrite"],
@@ -157,8 +195,77 @@ main
             self.assertTrue(
                 rules[1]["routeAction"]["urlRewrite"]["pathPrefixRewrite"].startswith("/releases/" + letter * 40)
             )
+        # The map as promoted before recipes had a route.
+        rules.pop()
+        routes.promote(live, "example", "d" * 40, "2.0.0rc2", "d" * 64)
+        self.assertEqual(len(rules), 11)
         with self.assertRaises(ValueError):
             routes.promote(live, "wrong", "a" * 40, "2.0.0rc2", "a" * 64)
+
+    def test_publishing_recipes(self):
+        """Against a directory as the bucket: files first, lists last, nothing removed."""
+        here = Path(release_site.ROOT) / "deploy/site"
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            bucket, stubs = root / "bucket", root / "bin"
+            published = bucket / "recipes/v1"
+            published.mkdir(parents=True)
+            stubs.mkdir()
+            (stubs / "gcloud").write_text(GCLOUD)
+            (stubs / "curl").write_text('#!/usr/bin/env bash\nurl=${!#}\ncat "$BUCKET/${url#https://ragbits.dev/}"\n')
+            (stubs / "sleep").write_text("#!/bin/sh\n")
+            for stub in stubs.iterdir():
+                stub.chmod(0o755)
+
+            def publish(name, content, routed=True):
+                site = root / f"site-{name}"
+                site.mkdir(exist_ok=True)
+                offered = [{"id": "demo", "file": f"{name}.json"}] if content else []
+                if content:
+                    (site / f"{name}.json").write_text(content)
+                (site / "index.json").write_text(json.dumps({"format": 1, "recipes": offered}))
+                (site / "recipes.txt").write_text(name if content else "")
+                rule = {"matchRules": [{"prefixMatch": "/recipes/"}]}
+                (root / "map.json").write_text(json.dumps({"pathMatchers": [{"routeRules": [rule] if routed else []}]}))
+                (root / "log").write_text("")
+                result = subprocess.run(
+                    [here / "promote_recipes.sh", site],
+                    env=dict(
+                        os.environ,
+                        PATH=f"{stubs}:{os.environ['PATH']}",
+                        PROJECT="example",
+                        BUCKET=str(bucket),
+                        STATE=str(root),
+                    ),
+                    capture_output=True,
+                    text=True,
+                )
+                return result, (root / "log").read_text().split()
+
+            result, log = publish("demo-1", "one", routed=False)
+            self.assertIn("no route", result.stderr)
+            self.assertEqual((result.returncode, log), (1, []))
+            result, log = publish("demo-1", "one")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(log, ["demo-1.json", "index.json", "recipes.txt", "invalidate"])
+            result, log = publish("demo-2", "two")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((published / "demo-1.json").read_text(), "one")
+            self.assertEqual((published / "recipes.txt").read_text(), "demo-2")
+            # Withdraw the fix again: the first file is still there and is not written twice.
+            result, log = publish("demo-1", "one")
+            self.assertEqual((result.returncode, log), (0, ["index.json", "recipes.txt", "invalidate"]), result.stderr)
+            # Nothing on offer: the lists are emptied, the files stay.
+            result, log = publish("none", None)
+            self.assertEqual((result.returncode, log), (0, ["index.json", "recipes.txt", "invalidate"]), result.stderr)
+            self.assertEqual((published / "recipes.txt").read_text(), "")
+            self.assertTrue((published / "demo-1.json").exists())
+            publish("demo-1", "one")
+            # A damaged file in the bucket is found before any list names it.
+            (published / "demo-2.json").write_text("damaged")
+            result, log = publish("demo-2", "two")
+            self.assertEqual((result.returncode, log), (1, []))
+            self.assertEqual((published / "recipes.txt").read_text(), "demo-1")
 
     def test_live_check_follows_the_readme(self):
         readme = (release_site.ROOT / "README.md").read_text()

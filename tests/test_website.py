@@ -1,9 +1,11 @@
 """Static release and development hosting checks. Run with uv run --group website pytest tests/test_website.py."""
 
+import hashlib
 import json
 import os
 import re
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -272,43 +274,108 @@ def test_scripted_extensions(installer, tmp_path):
     assert (tmp_path / "calls").read_text().splitlines()[-1] == "skills"
 
 
-def write_recipe(root, name, frameworks, **changes):
-    recipe = {"id": name, "title": name.title(), "goal": "g", "order": 1, "outfit": "reader"}
-    recipe["explain"] = ["What it does.", "It's all."]
-    recipe |= {"frameworks": frameworks} | changes
+def write_recipe(root, name, **changes):
+    recipe = {
+        "id": name,
+        "title": name.title(),
+        "goal": "What it is for.",
+        "order": 1,
+        "requires": "2.0.0rc3",
+        "frameworks": ["pydantic_ai"],
+        "dependencies": [],
+        "extensions": [],
+        "explain": ["What it does.", "It's all."],
+        "outfit": "reader",
+        "welcome": {"title": "Hello", "message": "Ask me.", "conversation_starters": ["What can you do?"]},
+    } | changes
     (root / name).mkdir(parents=True)
-    # JSON strings, numbers and lists of strings are TOML too.
-    (root / name / "recipe.toml").write_text("".join(f"{k} = {json.dumps(v)}\n" for k, v in recipe.items()))
+    # JSON strings, numbers and lists are TOML too.
+    tables = [(name, value) for name, value in recipe.items() if isinstance(value, dict)]
+    lines = [f"{key} = {json.dumps(value)}" for key, value in recipe.items() if not isinstance(value, dict)]
+    for table, values in tables:
+        lines += [f"[{table}]", *(f"{key} = {json.dumps(value)}" for key, value in values.items())]
+    (root / name / "recipe.toml").write_text("\n".join(lines))
+    (root / name / f"{name.replace('-', '_')}.py").write_bytes(b'"""A recipe."""\r\n')
 
 
 @pytest.fixture
 def recipes(tmp_path):
     root = tmp_path / "recipes"
-    write_recipe(root, "help-centre", ["pydantic_ai", "openai_agents"], order=2, outfit="support")
-    write_recipe(root, "chat-with-pdfs", ["pydantic_ai"], order=1)
-    write_recipe(root, "mcp-tools", ["claude_agent"], order=3)
+    write_recipe(root, "help-centre", frameworks=["pydantic_ai", "openai_agents"], order=2, outfit="support")
+    write_recipe(root, "chat-with-pdfs", requires="2.0.0rc2")
+    write_recipe(root, "mcp-tools", frameworks=["pydantic_ai", "claude_agent"], order=3)
     return root
 
 
-def test_recipe_list(website, recipes, tmp_path):
-    rows = website.recipe_list(recipes).splitlines()
-    assert [row.split("|")[0] for row in rows] == ["chat-with-pdfs", "help-centre", "mcp-tools"]
-    assert rows[0] == "chat-with-pdfs|pydantic_ai|reader|Chat-With-Pdfs|What it does.|It's all."
-    assert website.recipe_list(recipes / "missing") == ""
-    # The manifests in this repository, held to what the installer can draw.
-    website.build(tmp_path / "out")
-    listed = [row.split("|") for row in (tmp_path / "out/recipes.txt").read_text().splitlines()]
-    assert {row[0] for row in listed} == {path.parent.name for path in website.RECIPES.glob("*/recipe.toml")}
+def recipe_lines(recipes, out):
+    """The installer's list, with one recipe that does not support the default framework."""
+    import recipe_files
+
+    recipe_files.build(recipes, out)
+    return (out / "recipes.txt").read_text().replace("pydantic_ai,claude_agent", "claude_agent")
+
+
+def test_recipe_files(website, recipes, tmp_path):
+    import recipe_files
+
+    data = recipes / "help-centre/help_centre_data"
+    data.mkdir()
+    (data / "faq.md").write_text("Returns: 30 days, caf\u00e9")
+    for left_behind in (".DS_Store", "__pycache__/x.pyc", "help_centre_data/.cache/x"):
+        (recipes / "help-centre" / left_behind).parent.mkdir(exist_ok=True)
+        (recipes / "help-centre" / left_behind).write_bytes(b"\xff")
+    out, again = tmp_path / "v1", tmp_path / "again"
+    assert recipe_files.build(recipes, out) == ["chat-with-pdfs", "help-centre", "mcp-tools"]
+    recipe_files.build(recipes, again)
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == {p.name: p.read_bytes() for p in again.iterdir()}
+
+    index = json.loads((out / "index.json").read_text())
+    assert index["format"] == 1
+    entry = index["recipes"][1]
+    content = (out / entry["file"]).read_bytes()
+    assert entry["sha256"] == hashlib.sha256(content).hexdigest() and entry["size"] == len(content)
+    assert entry["file"] == f"help-centre-{entry['sha256'][:16]}.json"
+    assert entry.keys() == {*recipe_files.LISTED, "file", "sha256", "size"}
+    recipe = json.loads(content)
+    assert (recipe["format"], recipe["id"], recipe["manifest"]["order"]) == (1, "help-centre", 2)
+    assert recipe["files"] == {
+        "recipes/help_centre.py": '"""A recipe."""\r\n',
+        "recipes/help_centre_data/faq.md": "Returns: 30 days, caf\u00e9",
+    }
+    rows = (out / "recipes.txt").read_text().splitlines()
+    assert rows[0] == "chat-with-pdfs|2.0.0rc2|pydantic_ai|reader|Chat-With-Pdfs|What it does.|It's all."
+
+    assert recipe_files.build(recipes, tmp_path / "old", "2.0.0rc2") == ["chat-with-pdfs"]
+    assert len(recipe_files.build(recipes, tmp_path / "new", "2.0.0")) == 3
+    # A fix gets a new name, so the published file of the old one can stay.
+    (data / "faq.md").write_text("Returns: 60 days")
+    recipe_files.build(recipes, tmp_path / "fixed")
+    assert len({p.name for p in (tmp_path / "fixed").iterdir()} - {p.name for p in out.iterdir()}) == 1
+
+
+def test_the_recipes_in_this_repository(website, tmp_path):
+    import recipe_files
+
+    website.build(tmp_path)
+    folders = {path.parent.name for path in website.RECIPES.glob("*/recipe.toml")}
     # An outfit without artwork would show the plain rabbit.
     drawn = set(re.findall(r"^    (\w+)\) outfit=", (website.WEBSITE / "init").read_text(), re.M))
     assert drawn == {"reader", "support", "slack", "builder"}
-    assert {row[2] for row in listed} <= drawn
+    recipe_files.build(website.RECIPES, tmp_path / "all")
+    rows = [row.split("|") for row in (tmp_path / "all/recipes.txt").read_text().splitlines()]
+    assert {row[0] for row in rows} == folders and {row[3] for row in rows} <= drawn
+    if folders:
+        # The first release with `ragbits init --recipes` is 2.0.0rc3: nothing may be offered to rc2.
+        assert recipe_files.build(website.RECIPES, tmp_path / "rc2", "2.0.0rc2") == []
+        assert (tmp_path / "rc2/recipes.txt").read_text() == ""
+        assert json.loads((tmp_path / "rc2/index.json").read_text()) == {"format": 1, "recipes": []}
 
 
 @pytest.mark.parametrize(
     "changes",
     [
         {"id": "other"},
+        {"id": "bad-"},
         {"title": "x" * 23},
         {"title": "a|b"},
         {"title": "line\nRECIPES"},
@@ -320,21 +387,79 @@ def test_recipe_list(website, recipes, tmp_path):
         {"explain": ["x", "\u001b[2J"]},
         {"outfit": "$(id)"},
         {"frameworks": []},
+        {"frameworks": ["openai_agents"]},
+        {"frameworks": ["pydantic_ai", "other"]},
+        {"requires": "3.0.0"},
+        {"requires": ">=2.0.0"},
+        {"order": True},
+        {"surprise": 1},
+        {"welcome": {"title": "Hello", "message": "Ask me."}},
+        {"welcome": {"title": "Hello", "message": "x" * 161, "conversation_starters": ["x"]}},
+        {"env": [1]},
+        {"goal": "a\u001b[2J"},
+        {"goal": "a\u009b2J"},
+        {"dependencies": [" "]},
+        {"env": [{"name": "A", "description": "x", "required": True, "secret": True, "offline": "\u0007"}]},
     ],
 )
-def test_undrawable_recipe(website, tmp_path, changes):
-    write_recipe(tmp_path, "bad", **{"frameworks": ["pydantic_ai"], **changes})
+def test_invalid_recipe(website, tmp_path, changes):
+    import recipe_files
+
+    write_recipe(tmp_path, "bad", **changes)
     with pytest.raises(ValueError):
-        website.recipe_list(tmp_path)
+        recipe_files.load(tmp_path)
+
+
+def test_invalid_recipe_files(website, monkeypatch, tmp_path):
+    import recipe_files
+
+    for number, (path, content) in enumerate(
+        [("server.py", b""), ("ok_data/a b.md", b""), ("ok_data/logo.png", b"\xff\xfe"), ("ok_data/link", None)]
+    ):
+        root = tmp_path / str(number)
+        write_recipe(root, "ok")
+        recipe_files.load(root)
+        extra = root / "ok" / path
+        extra.parent.mkdir(exist_ok=True)
+        extra.symlink_to("/etc/hosts") if content is None else extra.write_bytes(content)
+        with pytest.raises(ValueError):
+            recipe_files.load(root)
+    write_recipe(tmp_path / "large", "ok")
+    (tmp_path / "large/ok/ok_data").mkdir()
+    (tmp_path / "large/ok/ok_data/faq.md").write_text("x" * 1024 * 1024)
+    with pytest.raises(ValueError, match="more than the launcher reads"):
+        recipe_files.build(tmp_path / "large", tmp_path / "large-out")
+    (tmp_path / "0/ok/server.py").unlink()
+    (tmp_path / "0/ok/ok.py").unlink()
+    with pytest.raises(ValueError, match=r"no ok\.py"):
+        recipe_files.load(tmp_path / "0")
+    # Not every file system can hold these two, so only the check sees them.
+    clash = tmp_path / "clash"
+    write_recipe(clash, "ok")
+    names = [clash / "ok/ok.py", clash / "ok/ok_data/A.md", clash / "ok/ok_data/a.md/x"]
+    monkeypatch.setattr(Path, "rglob", lambda self, pattern: names)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: b"")
+    with pytest.raises(ValueError, match="differ only in case"):
+        recipe_files.project_files(clash / "ok")
+    monkeypatch.undo()
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bin"))
+    # Any combination may be picked, so recipes must agree with each other.
+    for number, change in enumerate([{"order": 1}, {"order": 2, "dependencies": ["PyPDF>=5"]}]):
+        root = tmp_path / f"pair{number}"
+        write_recipe(root, "one", dependencies=["pypdf>=4"])
+        write_recipe(root, "two", **change)
+        with pytest.raises(ValueError):
+            recipe_files.load(root)
 
 
 def test_scripted_recipes(website, installer, recipes, tmp_path):
     run, project, _ = installer
-    listing = tmp_path / "public/recipes.txt"
-    listing.unlink()
+    published = tmp_path / "public/recipes/v1"
+    shutil.rmtree(published, ignore_errors=True)
     missing = run(check=False, RAGBITS_INIT_RECIPES="help-centre")
     assert missing.returncode and "no recipe list" in missing.stderr
-    listing.write_text(website.recipe_list(recipes))
+    listing = recipe_lines(recipes, published)
+    (published / "recipes.txt").write_text(listing)
     for value, reason in [("help-centre,nope", "unknown recipe"), ("mcp-tools", "needs Claude Agent")]:
         failed = run(check=False, RAGBITS_INIT_RECIPES=value)
         assert failed.returncode and reason in failed.stderr
@@ -346,6 +471,30 @@ def test_scripted_recipes(website, installer, recipes, tmp_path):
     (project / ".env.example").unlink()
     run()
     assert "--recipes" not in (tmp_path / "calls").read_text()
+
+
+@pytest.mark.parametrize(
+    ("release", "listing", "shown"),
+    [
+        ("2.0.0rc2", "demo|2.0.0rc3|pydantic_ai|reader|Demo|A|B\n", ""),  # published ahead of the release
+        ("2.0.0rc2", "", ""),
+        ("2.0.0rc3", "demo|2.0.0rc3|pydantic_ai|reader|Demo|A|B\n", "screen: demo"),
+        ("2.0.0", "demo|2.0.0rc3|pydantic_ai|reader|Demo|A|B\n", "screen: demo"),
+        ("2.0.0rc10", "demo|2.0.0rc9|pydantic_ai|reader|Demo|A|B\n", "screen: demo"),
+        ("2.9.0", "demo|2.10.0rc1|pydantic_ai|reader|Demo|A|B\n", ""),
+    ],
+)
+def test_the_screen_is_only_for_a_release_with_recipes(website, release, listing, shown):
+    script = (website.WEBSITE / "init").read_text().removesuffix('main "$@"\n')
+    script += """
+curl() { printf %s "$LISTING"; }
+recipe_screen() { echo "screen: ${R_ID[*]}"; }
+FANCY=1 PROTO==https RECIPES_URL=https://site/recipes/v1
+choose_recipes
+"""
+    env = {"PATH": "/usr/bin:/bin", "RELEASE": release, "LISTING": listing}
+    done = subprocess.run(["bash", "-s"], input=script, env=env, capture_output=True, text=True)
+    assert (done.returncode, done.stdout.strip()) == (0, shown), done.stderr
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a pseudo-terminal")
@@ -366,16 +515,17 @@ def test_recipe_screen(website, recipes, tmp_path, framework, keys, expected):
 
     # What a site could send by mistake or malice: a control sequence, a bad id, text too wide to draw.
     (tmp_path / "recipes.txt").write_text(
-        website.recipe_list(recipes).replace("What it", "\x1b[2JWhat it")
-        + f"$(id)|a|b|c|d\nwide|x|y|{'w' * 99}|{'z' * 99}\n"
+        recipe_lines(recipes, tmp_path / "v1").replace("What it", "\x1b[2JWhat it")
+        + "newer|2.0.0|pydantic_ai|y|Too new|z\nodd|x[$(id)]|pydantic_ai|y|Odd|z\n"
+        + f"$(id)|2.0.0rc3|a|b|c|d\nwide|2.0.0rc2|x|y|{'w' * 99}|{'z' * 99}\n"
     )
     script = (website.WEBSITE / "init").read_text()
     path = tmp_path / "picker.sh"
     path.write_text(
         script.removesuffix('main "$@"\n')
         + f"""
-curl() {{ [[ "$*" == *" http://site/recipes.txt" ]] && cat "{tmp_path}/recipes.txt"; }}
-FRAMEWORK={framework} FANCY=1 PROTO==http DIST_URL=http://site
+curl() {{ [[ "$*" == *" http://site/recipes/v1/recipes.txt" ]] && cat "{tmp_path}/recipes.txt"; }}
+FRAMEWORK={framework} FANCY=1 PROTO==http RECIPES_URL=http://site/recipes/v1 RELEASE=2.0.0rc3
 ui_begin
 echo READY
 choose_recipes
@@ -408,6 +558,7 @@ choose_recipes
         read_until("READY")
         shown = read_until("enter to continue")
         assert "[2JWhat it" in shown and "\x1b[2J" not in shown
+        assert "Too new" not in shown and "Odd" not in shown
         assert "$(id)" not in shown and "w" * 22 in shown and "w" * 23 not in shown
         for key in keys:
             os.write(primary, key.encode())
