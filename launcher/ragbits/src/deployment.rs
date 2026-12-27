@@ -34,7 +34,7 @@ pub async fn probe(port: u16) -> Result<Option<u32>> {
 }
 
 /// What a launcher tells a reader of its private state about its project.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 pub struct ProjectAnswer {
     pub state: String,
     /// Why the project is not healthy, when its last start says.
@@ -42,6 +42,10 @@ pub struct ProjectAnswer {
     pub problem: Option<String>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// The link that creates the application owner, while it can still be used. A credential: `up
+    /// --daemon` shows it on a terminal, and `status` leaves it out.
+    #[serde(default)]
+    pub owner_setup: Option<String>,
 }
 
 pub async fn project_answer(port: u16, pid: u32, generation: &str) -> Result<ProjectAnswer> {
