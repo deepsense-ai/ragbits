@@ -5,6 +5,22 @@ description = "The Slack channel for the ragbits serving layer — added with ap
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+keywords = ["ragbits", "agents", "slack", "bot", "channel"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Communications :: Chat",
+]
 dependencies = [
     "rb2>=2.0.0rc2,<3",
     "rb2-db>=2.0.0rc2,<3",
@@ -14,6 +30,13 @@ dependencies = [
     "slack_sdk>=3.44",
     "cryptography>=42",
 ]
+
+[project.urls]
+Homepage = "https://ragbits.dev"
+Documentation = "https://ragbits.dev/channel-slack.html"
+Source = "https://github.com/deepsense-ai/ragbits/tree/main/channels/rb2-slack"
+Issues = "https://github.com/deepsense-ai/ragbits/issues"
+Changelog = "https://github.com/deepsense-ai/ragbits/blob/main/CHANGELOG.md"
 
 # Discovered as a channel: available once installed, served once an app adds it.
 [project.entry-points."rb2.channels"]

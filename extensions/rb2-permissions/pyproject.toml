@@ -5,11 +5,33 @@ description = "Customizable scopes, role-to-scope mappings and per-user grants w
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+keywords = ["ragbits", "permissions", "roles", "scopes", "authorization"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Systems Administration :: Authentication/Directory",
+]
 dependencies = [
     "rb2>=2.0.0rc2,<3",
     "fastapi>=0.115",
     "rb2-db>=2.0.0rc2,<3",
 ]
+
+[project.urls]
+Homepage = "https://ragbits.dev"
+Documentation = "https://ragbits.dev/ext-permissions.html"
+Source = "https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-permissions"
+Issues = "https://github.com/deepsense-ai/ragbits/issues"
+Changelog = "https://github.com/deepsense-ai/ragbits/blob/main/CHANGELOG.md"
 
 [project.entry-points."rb2.extensions"]
 permissions = "rb2.permissions:extension"

@@ -64,7 +64,7 @@ assertion through their own identity extension; the signed hook and private dire
 `Extension.console_permissions` declares the console actions an extension contributes, under
 `admin:<extension-id>:`. Its routes use `require_console_permission` over the authenticated
 principal. The launcher publishes both literal actions and wildcard branches in its Roles and
-Users permission editors. See the permissions API.
+Users permission editors. See [Extension reference](https://ragbits.dev/extension-reference.html#console).
 
 ## Storage and administration
 

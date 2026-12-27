@@ -8,6 +8,6 @@ serving layer already populates (provider, model, tokens, latency, status) using
 conventions (`gen_ai.*`). No per-SDK code, no adapter changes.
 
 Telemetry is emitted as plain OTel over OTLP, so the backend stays swappable. The `rb2.otel.langfuse`
-submodule wires the OTLP endpoint + auth for a self-hosted Langfuse (see `examples/langfuse/compose.yml`).
+submodule wires the OTLP endpoint + auth for a self-hosted Langfuse (see [`examples/langfuse`](https://github.com/deepsense-ai/ragbits/tree/main/examples/langfuse)).
 
 Opt-in via env (`OTEL_ENABLED`); off by default.

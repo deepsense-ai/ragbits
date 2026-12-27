@@ -57,10 +57,9 @@ app.use(skills(..., picker="off"))  # none; the composer's `/` menu still offers
 
 A bundle's shell commands, hooks, scripts and shell grants are kept, reported — in
 `GET /api/skills`, in the panel, and at the top of what the model reads — and never run. See the
-feature page for the full list of what is not applied.
+[feature page](https://ragbits.dev/ext-skills.html) for the full list of what is not applied.
 
 ## Where the rest is
 
-- Skills — the feature page: the format, invocation
-  modes, the API.
-- File storage — where bundle bytes go.
+[Skills](https://ragbits.dev/ext-skills.html) covers the format, the invocation modes, the API and where a
+bundle's files are stored.

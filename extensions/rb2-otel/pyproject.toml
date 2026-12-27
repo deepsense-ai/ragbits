@@ -5,11 +5,33 @@ description = "OpenTelemetry observability for the ragbits AG-UI serving layer â
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+keywords = ["ragbits", "agents", "opentelemetry", "tracing", "observability", "langfuse"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: System :: Monitoring",
+]
 dependencies = [
     "rb2>=2.0.0rc2,<3",
     "opentelemetry-sdk>=1.27",
     "opentelemetry-exporter-otlp-proto-http>=1.27",
 ]
+
+[project.urls]
+Homepage = "https://ragbits.dev"
+Documentation = "https://ragbits.dev/ext-otel.html"
+Source = "https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-otel"
+Issues = "https://github.com/deepsense-ai/ragbits/issues"
+Changelog = "https://github.com/deepsense-ai/ragbits/blob/main/CHANGELOG.md"
 
 [project.entry-points."rb2.extensions"]
 otel = "rb2.otel.extension:extension"

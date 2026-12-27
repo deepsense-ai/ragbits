@@ -27,9 +27,8 @@ app.use(
 )
 ```
 
-The distribution declares a `rb2.extensions` entry point, but installed alone it is inert
-:
+The distribution declares a `rb2.extensions` entry point, but installed alone it is inert:
 no routes and no lifespan, only `features.workflows` announced as `{"enabled": false}`, until the
 application hands over `workflows(...)`. See
-Configurable workflows and
-[`examples/workflow_ops`](../../examples/workflow_ops/README.md).
+[Configurable workflows](https://ragbits.dev/ext-workflows.html) and
+[`examples/workflow_ops`](https://github.com/deepsense-ai/ragbits/tree/main/examples/workflow_ops).

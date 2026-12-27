@@ -94,32 +94,22 @@ When a run raises several cards, the store holds the answers until none is pendi
 
 To see every AG-UI event type as it travels and as these components draw it, run [`examples/agui-components`](https://github.com/deepsense-ai/ragbits/tree/main/examples/agui-components): a mock server with no SDK behind it, driving an event browser.
 
-<div class="note warn"><span class="glyph">!</span><p>The packages are not on the npm registry. Until they are, a host takes them from a checkout of the repository, as npm workspace members, and builds them itself.</p></div>
-
-Add the repository to your project, as a git submodule or a clone under `vendor/ragbits`, and list the packages as workspaces:
-
-```json title="package.json"
-{
-  "workspaces": ["vendor/ragbits/channels/web/packages/*"],
-  "dependencies": { "@ragbits/chat": "^2.0.0-rc.2", "@ragbits/agui": "^2.0.0-rc.2", "@ragbits/agui-react": "^2.0.0-rc.2" }
-}
-```
+Install the packages from npm:
 
 ```bash
-npm install
-npm run build -w @ragbits/agui -w @ragbits/agui-react -w @ragbits/chat
+npm install @ragbits/chat @ragbits/agui @ragbits/agui-react
 ```
 
-Each build writes a `dist/` of ES modules, type declarations and, for `@ragbits/agui-react`, the stylesheets. React 18 or 19 is a peer dependency. Nothing else is bundled in: your bundler resolves the rest.
+Each package holds ES modules, type declarations and, for `@ragbits/agui-react`, the stylesheets. React 18 or 19 is a peer dependency. Nothing else is bundled in: your bundler resolves the rest.
 
 ## Add an extension to an embedded widget {#extension-plugins}
 
 The stock chat loads [same-origin wheel modules](chat-plugins.html#runtime). An embedded `ChatWidget` or `ChatPopup` does not download executable code from its API by default. Keep the server wheel and the UI package on compatible versions.
 
-For example, install `rb2-feedback` in the Python project. In the React host, add `vendor/ragbits/extensions/rb2-feedback/src/rb2/feedback/ui` to the workspace list above and `"@ragbits/feedback": "^2.0.0-rc.2"` to its dependencies. Run `npm install` and build the libraries in order.
+For example, install `rb2-feedback` in the Python project, and its UI package in the React host:
 
 ```bash
-npm run build -w @ragbits/agui -w @ragbits/agui-react -w @ragbits/chat -w @ragbits/feedback
+npm install @ragbits/feedback
 ```
 
 Register the local implementation once, before mounting the widget. The server activates it when `ui.plugins` includes `feedback`.

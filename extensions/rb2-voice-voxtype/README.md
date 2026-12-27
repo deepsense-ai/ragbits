@@ -7,8 +7,8 @@ and `RAGBITS_VOICE_TRANSCRIBER=voxtype`. It accepts PCM16 WAV, converts to mono 
 `voxtype --quiet --flash-attention transcribe FILE` with a 90-second deadline. Cancellation terminates the child.
 It leaves the dictation daemon, clipboard and keyboard alone. It provides no speech synthesis.
 
-For a remote ATSU server, select **VoxType (on this computer)** in the desktop setup instead:
-transcription runs on the user's desktop and only the text is sent to ATSU. Spoken replies still
+For a remote ragbits server, select **VoxType (on this computer)** in the desktop setup instead:
+transcription runs on the user's desktop and only the text is sent to the server. Spoken replies still
 use the server's selected synthesizer. No API key is needed for local transcription.
 
 Flash attention is enabled for the file invocation to reduce Whisper GPU memory use; this does

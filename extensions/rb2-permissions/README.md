@@ -31,4 +31,4 @@ account's direct grants and denies on its row under **Users**.
 The chat plugin draws one thing: an *Admin console* entry in the workspace menu, for a caller who
 holds `permissions:admin` when the application publishes the console's address;
 `permissions(workspace_entry=False)` drops it. See
-Gate routes and tools on scopes.
+[Gate routes and tools on scopes](https://ragbits.dev/ext-permissions.html).
