@@ -1,8 +1,14 @@
 """Static release and development hosting checks. Run with uv run --group website pytest tests/test_website.py."""
 
+import json
+import os
 import re
+import select
+import struct
 import subprocess
+import sys
 import threading
+import time
 from contextlib import contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -264,6 +270,208 @@ def test_scripted_extensions(installer, tmp_path):
     (project / "server.py").touch()
     run(RAGBITS_INIT_EXTENSIONS="onboarding")
     assert (tmp_path / "calls").read_text().splitlines()[-1] == "skills"
+
+
+def write_recipe(root, name, frameworks, **changes):
+    recipe = {"id": name, "title": name.title(), "goal": "g", "order": 1, "outfit": "reader"}
+    recipe["explain"] = ["What it does.", "It's all."]
+    recipe |= {"frameworks": frameworks} | changes
+    (root / name).mkdir(parents=True)
+    # JSON strings, numbers and lists of strings are TOML too.
+    (root / name / "recipe.toml").write_text("".join(f"{k} = {json.dumps(v)}\n" for k, v in recipe.items()))
+
+
+@pytest.fixture
+def recipes(tmp_path):
+    root = tmp_path / "recipes"
+    write_recipe(root, "help-centre", ["pydantic_ai", "openai_agents"], order=2, outfit="support")
+    write_recipe(root, "chat-with-pdfs", ["pydantic_ai"], order=1)
+    write_recipe(root, "mcp-tools", ["claude_agent"], order=3)
+    return root
+
+
+def test_recipe_list(website, recipes, tmp_path):
+    rows = website.recipe_list(recipes).splitlines()
+    assert [row.split("|")[0] for row in rows] == ["chat-with-pdfs", "help-centre", "mcp-tools"]
+    assert rows[0] == "chat-with-pdfs|pydantic_ai|reader|Chat-With-Pdfs|What it does.|It's all."
+    assert website.recipe_list(recipes / "missing") == ""
+    # The manifests in this repository, held to what the installer can draw.
+    website.build(tmp_path / "out")
+    listed = [row.split("|") for row in (tmp_path / "out/recipes.txt").read_text().splitlines()]
+    assert {row[0] for row in listed} == {path.parent.name for path in website.RECIPES.glob("*/recipe.toml")}
+    # An outfit without artwork would show the plain rabbit.
+    drawn = set(re.findall(r"^    (\w+)\) outfit=", (website.WEBSITE / "init").read_text(), re.M))
+    assert drawn == {"reader", "support", "slack", "builder"}
+    assert {row[2] for row in listed} <= drawn
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": "other"},
+        {"title": "x" * 23},
+        {"title": "a|b"},
+        {"title": "line\nRECIPES"},
+        {"explain": ["x"]},
+        {"explain": ["x", "x" * 49]},
+        {"explain": ["x", "$(id)"]},
+        {"explain": ["x", "caf\u00e9"]},
+        {"explain": ["x"] * 4},
+        {"explain": ["x", "\u001b[2J"]},
+        {"outfit": "$(id)"},
+        {"frameworks": []},
+    ],
+)
+def test_undrawable_recipe(website, tmp_path, changes):
+    write_recipe(tmp_path, "bad", **{"frameworks": ["pydantic_ai"], **changes})
+    with pytest.raises(ValueError):
+        website.recipe_list(tmp_path)
+
+
+def test_scripted_recipes(website, installer, recipes, tmp_path):
+    run, project, _ = installer
+    listing = tmp_path / "public/recipes.txt"
+    listing.unlink()
+    missing = run(check=False, RAGBITS_INIT_RECIPES="help-centre")
+    assert missing.returncode and "no recipe list" in missing.stderr
+    listing.write_text(website.recipe_list(recipes))
+    for value, reason in [("help-centre,nope", "unknown recipe"), ("mcp-tools", "needs Claude Agent")]:
+        failed = run(check=False, RAGBITS_INIT_RECIPES=value)
+        assert failed.returncode and reason in failed.stderr
+    assert not (tmp_path / ".local").exists()
+    run(RAGBITS_INIT_RECIPES="help-centre,chat-with-pdfs", RAGBITS_INIT_EXTENSIONS="search")
+    assert "--recipes help-centre,chat-with-pdfs --extensions search" in (tmp_path / "calls").read_text()
+    (tmp_path / "calls").unlink()
+    (project / ".env").unlink()
+    (project / ".env.example").unlink()
+    run()
+    assert "--recipes" not in (tmp_path / "calls").read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a pseudo-terminal")
+@pytest.mark.parametrize(
+    ("framework", "keys", "expected"),
+    [
+        ("pydantic_ai", ["\r"], ""),
+        ("pydantic_ai", ["\x1b[B", " ", "\r"], "help-centre"),
+        ("pydantic_ai", [" ", "j", " ", "j", " ", "\r"], "chat-with-pdfs,help-centre"),  # the third is dimmed
+        ("claude_agent", [" ", "j", "j", " ", "\r"], "mcp-tools"),
+        ("pydantic_ai", [" ", "\x03"], None),
+    ],
+)
+def test_recipe_screen(website, recipes, tmp_path, framework, keys, expected):
+    import fcntl
+    import pty
+    import termios
+
+    # What a site could send by mistake or malice: a control sequence, a bad id, text too wide to draw.
+    (tmp_path / "recipes.txt").write_text(
+        website.recipe_list(recipes).replace("What it", "\x1b[2JWhat it")
+        + f"$(id)|a|b|c|d\nwide|x|y|{'w' * 99}|{'z' * 99}\n"
+    )
+    script = (website.WEBSITE / "init").read_text()
+    path = tmp_path / "picker.sh"
+    path.write_text(
+        script.removesuffix('main "$@"\n')
+        + f"""
+curl() {{ [[ "$*" == *" http://site/recipes.txt" ]] && cat "{tmp_path}/recipes.txt"; }}
+FRAMEWORK={framework} FANCY=1 PROTO==http DIST_URL=http://site
+ui_begin
+echo READY
+choose_recipes
+[ "$FRAME" = "$F_SIT" ] && echo "SELECTED<$RECIPES>"
+"""
+    )
+    primary, replica = pty.openpty()
+    fcntl.ioctl(replica, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    process = subprocess.Popen(
+        [sys.executable, "-c", TTY_CHILD, str(path)],
+        stdin=replica,
+        stdout=replica,
+        stderr=replica,
+        env={"PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "COLORTERM": "truecolor"},
+        start_new_session=True,
+    )
+    output = ""
+
+    def read_until(text):
+        nonlocal output
+        deadline = time.monotonic() + 15
+        while text not in output:
+            assert time.monotonic() < deadline, output
+            if select.select([primary], [], [], 0.1)[0]:
+                output += os.read(primary, 65536).decode(errors="replace")
+        before, output = output.split(text, 1)
+        return before
+
+    try:
+        read_until("READY")
+        shown = read_until("enter to continue")
+        assert "[2JWhat it" in shown and "\x1b[2J" not in shown
+        assert "$(id)" not in shown and "w" * 22 in shown and "w" * 23 not in shown
+        for key in keys:
+            os.write(primary, key.encode())
+            if key not in "\r\x03":
+                read_until("enter to continue")
+        if expected is not None:
+            read_until(f"SELECTED<{expected}>")
+        read_until("\x1b[?25h")
+        read_until("RESTORED<130>" if expected is None else "RESTORED<0>")
+    finally:
+        # Closed first: a process cannot exit while its terminal still has output nobody reads.
+        os.close(primary)
+        os.close(replica)
+        process.kill()
+        process.wait(10)
+
+
+# Bash with the pseudo-terminal as its controlling terminal, so /dev/tty and Ctrl-C work. The outer
+# shell outlives the picker, to see how it left the terminal.
+TTY_CHILD = '''
+import fcntl, os, signal, sys, termios
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+# A background job starts with SIGINT ignored, and bash cannot trap what it was started ignoring.
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+script = """
+trap : INT
+# macOS marks a change of mode with pendin until the next read.
+state() { stty -a | sed "s/-*pendin//"; }
+before=$(state)
+/bin/bash "$0"
+rc=$?
+[ "$before" = "$(state)" ] && echo "RESTORED<$rc>"
+"""
+os.execv("/bin/bash", ["bash", "-c", script, sys.argv[1]])
+'''
+
+
+def test_outfits(website):
+    script = (website.WEBSITE / "init").read_text().removesuffix('main "$@"\n')
+    result = subprocess.run(
+        ["/bin/bash"],
+        input=script
+        + """
+for TRUECOLOR in 0 1; do
+  build_frames
+  i=0
+  for outfit in none reader support slack builder; do dress $i $outfit; i=$((i + 1)); done
+  echo "${#FR[@]}"
+  for ((i = 0; i < ${#FR[@]}; i++)); do printf '%s\\n' "${FR[$i]}"; done
+done
+""",
+        check=True,
+        timeout=20,
+        text=True,
+        capture_output=True,
+    )
+    assert not result.stderr
+    lines = result.stdout.splitlines()
+    frames = 6 + 2 * 5  # the usual frames, then each outfit with open and closed eyes
+    for start in (0, 1 + frames * 9):
+        assert lines[start] == str(frames * 9)
+        drawn = lines[start + 1 : start + 1 + frames * 9]
+        assert all(len(re.sub(r"\x1b\[[\d;]*m", "", line)) == 14 for line in drawn)
+        assert len({"\n".join(drawn[i * 9 : i * 9 + 9]) for i in range(6, frames)}) == 10
 
 
 def test_extension_menus(website, tmp_path):

@@ -12,6 +12,7 @@
 # RAGBITS_INIT_TOOL=claude|codex|pi|none selects the coding agent.
 # RAGBITS_INIT_NO_AGENT=1 skips hand-off. RAGBITS_INIT_PLAIN=1 skips menus.
 # RAGBITS_INIT_FRAMEWORK=pydantic_ai|openai_agents|claude_agent selects the SDK.
+# RAGBITS_INIT_RECIPES is a comma-separated list of recipe IDs, in place of the recipe screen.
 # RAGBITS_INIT_EXTENSIONS is a comma-separated list of launcher extension IDs.
 # RAGBITS_INIT_MODEL sets the application's model ID, never a credential.
 set -euo pipefail
@@ -58,7 +59,14 @@ BODY=".offffffffffo. offsffffffsffo offffffffffffo"
 FEET_SIT=".ofoofffffoofo ..oo.ooooo.oo."
 FEET_TUCK="..ooffffffoo.. ....oooooo...."
 
-F_SIT=0 F_BLINK=1 F_HOP=2 F_HAPPY=3 F_LOOK=4 F_SAD=5
+# What the rabbit wears for a recipe: `<row>:<14 pixels>`, laid over the sitting rabbit. `.` keeps
+# the pixel under it. The colours are in pixel().
+OUTFIT_READER="8:...rrr..rrr... 9:..rwewrrwewr.. 10:...rrrnnrrr... 12:..owwwwwrrro.. 13:..owllllwwwo.. 14:offwwwwwwwwffo 15:offwllllllwffo 16:..owwwwwwwwo.. 17:..oooooooooo.."
+OUTFIT_SUPPORT="6:..kkkkkkkkkk.. 7:.kkffffffffkk. 8:.k..........k. 9:tt..........tt 10:tt..........tt 11:tt..........tt 12:.kkkkrr......."
+OUTFIT_SLACK="12:..uuubuuguuu.. 13:.ouuyyyyyyuuo. 14:ouuuubuuguuuuo 15:ouuurrrrrruuuo 16:.....buug....."
+OUTFIT_BUILDER="5:....yyyyyy.... 6:..yyywyyyyyy.. 7:..yywyyyyyyy.. 8:.aaaaaaaaaaaa. 10:...........l.l 11:...........lll 12:............l. 13:............l. 14:...........fl. 15:............l."
+
+F_SIT=0 F_BLINK=1 F_HOP=2 F_HAPPY=3 F_LOOK=4 F_SAD=5 F_DRESSED=6
 FRAME=$F_SIT
 FR=()
 TEXT=("" "" "" "" "" "" "" "" "")
@@ -79,11 +87,18 @@ pixel() {
   if [ "$TRUECOLOR" = 1 ]; then
     case "$1" in
       f) REPLY="2;242;238;255" ;; s) REPLY="2;201;189;245" ;; p | n) REPLY="2;27;84;255" ;;
+      w) REPLY="2;255;255;255" ;; l) REPLY="2;140;145;165" ;; k) REPLY="2;90;96;120" ;;
+      y) REPLY="2;255;200;30" ;; a) REPLY="2;214;138;0" ;; r) REPLY="2;229;57;53" ;;
+      g) REPLY="2;46;182;125" ;; b) REPLY="2;54;197;240" ;; t) REPLY="2;0;160;150" ;;
+      u) REPLY="2;97;31;105" ;;
       *) REPLY="2;23;23;30" ;;
     esac
   else
     case "$1" in
-      f) REPLY="5;255" ;; s) REPLY="5;183" ;; p | n) REPLY="5;27" ;; *) REPLY="5;235" ;;
+      f) REPLY="5;255" ;; s) REPLY="5;183" ;; p | n) REPLY="5;27" ;; w) REPLY="5;231" ;;
+      l) REPLY="5;103" ;; k) REPLY="5;60" ;; y) REPLY="5;220" ;; a) REPLY="5;172" ;;
+      r) REPLY="5;160" ;; g) REPLY="5;35" ;; b) REPLY="5;45" ;; t) REPLY="5;37" ;;
+      u) REPLY="5;54" ;; *) REPLY="5;235" ;;
     esac
   fi
 }
@@ -123,6 +138,32 @@ build_frames() {
     build_frame $F_LOOK $EARS_UP $HEAD_TOP $HEAD $HEAD $NOSE_LOOK $CHIN $CHIN $BODY $FEET_SIT
     build_frame $F_SAD $EARS_DROOPED $HEAD_TOP $HEAD $EYES_OPEN $NOSE $CHIN $CHIN $BODY $FEET_SIT
   }
+}
+
+# dress <index> <outfit>: the rabbit in that outfit, eyes open and closed, into the frames
+# F_DRESSED + 2 * index and the next. An outfit this script does not know is the plain rabbit.
+dress() {
+  local id=$((F_DRESSED + $1 * 2)) outfit part row x over under line rows
+  case "$2" in
+    reader) outfit=$OUTFIT_READER ;;
+    support) outfit=$OUTFIT_SUPPORT ;;
+    slack) outfit=$OUTFIT_SLACK ;;
+    builder) outfit=$OUTFIT_BUILDER ;;
+    *) outfit="" ;;
+  esac
+  # shellcheck disable=SC2206  # the row lists are split on purpose
+  rows=($EARS_UP $HEAD_TOP $HEAD $EYES_OPEN $NOSE $CHIN $CHIN $BODY $FEET_SIT)
+  for part in $outfit; do
+    row=${part%%:*} over=${part#*:} line=""
+    under=${rows[$row]}
+    for x in 0 1 2 3 4 5 6 7 8 9 10 11 12 13; do
+      case "${over:$x:1}" in .) line=$line${under:$x:1} ;; *) line=$line${over:$x:1} ;; esac
+    done
+    rows[$row]=$line
+  done
+  build_frame "$id" "${rows[@]}"
+  rows[9]=${rows[9]//e/s}
+  build_frame $((id + 1)) "${rows[@]}"
 }
 
 # Redraw the scene and the open menu where they were drawn last. One write, so nothing flickers.
@@ -205,11 +246,33 @@ run_step() {
   step "$i" done
 }
 
+# One key from the terminal into KEY: k or j for the arrows, enter, the character itself, or idle
+# when a second passes without one. A terminal that has gone away answers at once, every time; that is
+# not a person thinking, so stop instead of spinning. The caller resets IDLE and FAST to 0.
+read_key() {
+  local rest="" since=$SECONDS
+  KEY=""
+  if IFS= read -rsn1 -t 1 KEY </dev/tty; then
+    FAST=0
+    case "$KEY" in
+      "") KEY=enter ;;
+      "$ESC")
+        IFS= read -rsn2 -t 1 rest </dev/tty || true
+        case "$rest" in '[A' | 'OA') KEY=k ;; '[B' | 'OB') KEY=j ;; *) KEY="" ;; esac
+        ;;
+    esac
+  else
+    KEY=idle IDLE=$((IDLE + 1))
+    if [ "$SECONDS" = "$since" ]; then FAST=$((FAST + 1)); else FAST=0; fi
+    [ "$FAST" -lt 50 ] || { MENU_N=0; die "the terminal stopped answering"; }
+  fi
+}
+
 # menu <question> <default index> <"label|hint|on-or-off">...: the choice, by arrow keys (or j/k,
 # or its number) and Enter, read from the terminal. Options that cannot be chosen here are shown
 # dimmed and skipped. Sets MENU_CHOICE to the chosen index. The rabbit watches, and blinks.
 menu() {
-  local question=$1 at=$2 count i key rest label hint on idle=0 fast=0 last=$SECONDS
+  local question=$1 at=$2 count i rest label hint on IDLE=0 FAST=0 KEY
   shift 2
   count=$#
   local labels=() hints=() ons=()
@@ -236,39 +299,23 @@ menu() {
     MENU[${#MENU[@]}]="  ${C_DIM}↑ ↓ to move · enter to choose${C_OFF}"
     MENU_N=${#MENU[@]}
     render
-    key=""
-    if IFS= read -rsn1 -t 1 key </dev/tty; then
-      fast=0
-      case "$key" in
-        "$ESC")
-          rest=""
-          IFS= read -rsn2 -t 1 rest </dev/tty || true
-          case "$rest" in '[A' | 'OA') key=k ;; '[B' | 'OB') key=j ;; *) key="" ;; esac
-          ;;
-      esac
-      case "$key" in
-        "") break ;;
-        k | j)
-          i=$at
-          while :; do
-            if [ "$key" = k ]; then i=$(((i + count - 1) % count)); else i=$(((i + 1) % count)); fi
-            [ "${ons[$i]}" = on ] && break
-          done
-          at=$i
-          ;;
-        [1-9])
-          if [ "$key" -le "$count" ] && [ "${ons[$((key - 1))]}" = on ]; then at=$((key - 1)); fi
-          ;;
-      esac
-      FRAME=$F_LOOK
-    else
-      # No key within the second: the rabbit blinks. A terminal that has gone away answers at
-      # once, every time; that is not a person thinking, so stop instead of spinning.
-      if [ "$SECONDS" = "$last" ]; then fast=$((fast + 1)); else fast=0 last=$SECONDS; fi
-      [ "$fast" -lt 50 ] || { MENU_N=0; die "the terminal stopped answering"; }
-      idle=$((idle + 1))
-      if [ $((idle % 4)) = 3 ]; then FRAME=$F_BLINK; else FRAME=$F_LOOK; fi
-    fi
+    read_key
+    FRAME=$F_LOOK
+    case "$KEY" in
+      enter) break ;;
+      k | j)
+        i=$at
+        while :; do
+          if [ "$KEY" = k ]; then i=$(((i + count - 1) % count)); else i=$(((i + 1) % count)); fi
+          [ "${ons[$i]}" = on ] && break
+        done
+        at=$i
+        ;;
+      [1-9])
+        if [ "$KEY" -le "$count" ] && [ "${ons[$((KEY - 1))]}" = on ]; then at=$((KEY - 1)); fi
+        ;;
+      idle) if [ $((IDLE % 4)) = 3 ]; then FRAME=$F_BLINK; fi ;;
+    esac
   done
   MENU_CHOICE=$at
   MENU=() MENU_N=0
@@ -497,8 +544,9 @@ main() {
   announce 0
   if [ "$FANCY" = 1 ]; then ui_begin; fi
 
-  preflight
+  # Before the questions: the recipes on offer are those of the release that will be installed.
   resolve_release
+  preflight
   run_step 1 "installing the CLI and the chat UI" install_artifacts || die "the installer failed"
   command -v ragbits >/dev/null 2>&1 || die "the installer finished and \`ragbits\` is not in $BIN_DIR"
   command -v uv >/dev/null 2>&1 || die "uv is not on PATH — install it (https://docs.astral.sh/uv/) and rerun"
@@ -737,6 +785,127 @@ extension_screen() {
   done
 }
 
+# The recipes of the release being installed, from the site: id|frameworks|outfit|title|line|line...
+# (bin/build_website.py writes the file from recipes/*/recipe.toml). A release without the file has
+# none. This is text from the network that ends up on a terminal: keep printable ASCII, cut to size.
+load_recipes() {
+  local id frameworks outfit title lines list
+  R_ID=() R_FRAMEWORKS=() R_OUTFIT=() R_TITLE=() R_LINES=() R_ON=()
+  list=$(curl -q --proto "$PROTO" --tlsv1.2 -fsSL --max-time 10 "$DIST_URL/recipes.txt" 2>/dev/null |
+    LC_ALL=C tr -cd '\n -~' | head -n 50) || return 1
+  while IFS='|' read -r id frameworks outfit title lines; do
+    case "$id" in "" | *[!a-z0-9-]*) continue ;; esac
+    [ -n "$title" ] || continue
+    R_ID[${#R_ID[@]}]=$id R_FRAMEWORKS[${#R_FRAMEWORKS[@]}]=$frameworks R_OUTFIT[${#R_OUTFIT[@]}]=$outfit
+    R_TITLE[${#R_TITLE[@]}]=${title:0:22} R_LINES[${#R_LINES[@]}]=$lines R_ON[${#R_ON[@]}]=0
+  done <<< "$list"
+}
+
+# Whether recipe <index> runs on the chosen framework; REPLY says what it needs when it does not.
+recipe_fits() {
+  local need=",${R_FRAMEWORKS[$1]},"
+  REPLY=""
+  case "$need" in *",$FRAMEWORK,"*) return 0 ;; esac
+  case "$need" in *,pydantic_ai,*) REPLY="$REPLY or Pydantic AI" ;; esac
+  case "$need" in *,openai_agents,*) REPLY="$REPLY or OpenAI Agents" ;; esac
+  case "$need" in *,claude_agent,*) REPLY="$REPLY or Claude Agent" ;; esac
+  REPLY="needs ${REPLY# or }"
+  [ "$REPLY" != "needs " ] || REPLY="needs another framework"
+  return 1
+}
+
+# Several recipes from a list, by arrow keys, space and Enter. The rabbit wears the highlighted one's
+# outfit, with what it does beside it in place of the steps. The list scrolls on a short terminal: a
+# screen taller than the window could not be redrawn in place.
+recipe_screen() {
+  local count=${#R_ID[@]} at=0 top=0 height=24 room i n row mark title why line lines blink=0
+  local IDLE=0 FAST=0 KEY steps=("${TEXT[@]}")
+  read -r height _ < <(stty size </dev/tty 2>/dev/null) || true
+  room=$((${height:-24} - 15))
+  [ "$room" -ge 1 ] || room=1
+  [ "$room" -lt "$count" ] || room=$count
+  i=0
+  while [ "$i" -lt "$count" ]; do dress "$i" "${R_OUTFIT[$i]}"; i=$((i + 1)); done
+  while :; do
+    [ "$at" -ge "$top" ] || top=$at
+    [ "$at" -lt $((top + room)) ] || top=$((at - room + 1))
+    TEXT=("" "${C_BOLD}${R_TITLE[$at]}${C_OFF}" "" "" "" "" "" "" "")
+    if recipe_fits "$at"; then TEXT[2]=""; else TEXT[2]="${C_DIM}${REPLY}${C_OFF}"; fi
+    lines="${R_LINES[$at]}|" row=3
+    while [ -n "$lines" ] && [ "$row" -le 5 ]; do
+      line=${lines%%|*} && TEXT[$row]=${line:0:48} lines=${lines#*|} row=$((row + 1))
+    done
+    line=""
+    [ "$room" = "$count" ] || line=" · $((at + 1)) of $count"
+    MENU=("" "  ${C_BOLD}Start from recipes?${C_OFF} ${C_DIM}optional, pick any number$line${C_OFF}")
+    n=0 i=0
+    while [ "$i" -lt "$count" ]; do
+      n=$((n + R_ON[i]))
+      if [ "$i" -ge "$top" ] && [ "$i" -lt $((top + room)) ]; then
+        title=${R_TITLE[$i]} mark="[ ]" line="    "
+        while [ "${#title}" -lt 22 ]; do title="$title "; done
+        [ "${R_ON[$i]}" = 0 ] || mark="${C_GREEN}[x]${C_OFF}"
+        [ "$i" != "$at" ] || line="  ${C_ACCENT}❯${C_OFF} "
+        if ! recipe_fits "$i"; then
+          why=$REPLY
+          MENU[${#MENU[@]}]="$line${C_DIM} -  $title $why${C_OFF}"
+        elif [ "$i" = "$at" ]; then
+          MENU[${#MENU[@]}]="$line$mark ${C_BOLD}${title}${C_OFF}"
+        else
+          MENU[${#MENU[@]}]="$line$mark $title"
+        fi
+      fi
+      i=$((i + 1))
+    done
+    MENU[${#MENU[@]}]=""
+    case "$n" in
+      0) why="continue without a recipe" ;; 1) why="continue with 1 recipe" ;; *) why="continue with $n recipes" ;;
+    esac
+    MENU[${#MENU[@]}]="  ${C_DIM}↑ ↓ to move · space to select · ${C_OFF}enter to $why"
+    MENU_N=${#MENU[@]}
+    FRAME=$((F_DRESSED + at * 2 + blink))
+    render
+    read_key
+    blink=0
+    case "$KEY" in
+      enter) break ;;
+      k) at=$(((at + count - 1) % count)) ;;
+      j) at=$(((at + 1) % count)) ;;
+      " ") if recipe_fits "$at"; then R_ON[$at]=$((1 - R_ON[at])); fi ;;
+      idle) if [ $((IDLE % 3)) = 2 ]; then blink=1; fi ;;
+    esac
+  done
+  RECIPES="" i=0
+  while [ "$i" -lt "$count" ]; do
+    [ "${R_ON[$i]}" = 0 ] || RECIPES="$RECIPES,${R_ID[$i]}"
+    i=$((i + 1))
+  done
+  RECIPES=${RECIPES#,}
+  TEXT=("${steps[@]}") MENU=() MENU_N=0 FRAME=$F_SIT
+  render
+}
+
+# Before the extensions: a recipe brings the ones it needs, and the extension screen adds to them.
+choose_recipes() {
+  RECIPES=${RAGBITS_INIT_RECIPES:-}
+  if [ -z "$RECIPES" ] && { [ "$FANCY" = 0 ] || [ -n "${RAGBITS_INIT_RECIPES+x}" ]; }; then return 0; fi
+  if ! load_recipes; then
+    [ -z "$RECIPES" ] || die "no recipe list for this release at $DIST_URL/recipes.txt"
+    return 0
+  fi
+  if [ -z "$RECIPES" ] && [ "${#R_ID[@]}" -gt 0 ]; then recipe_screen; fi
+  local remaining=$RECIPES id i
+  while [ -n "$remaining" ]; do
+    id=${remaining%%,*} i=0
+    while [ "$i" -lt "${#R_ID[@]}" ] && [ "${R_ID[$i]}" != "$id" ]; do i=$((i + 1)); done
+    [ "$i" -lt "${#R_ID[@]}" ] || die "unknown recipe in RAGBITS_INIT_RECIPES (this release has: ${R_ID[*]:-none})"
+    recipe_fits "$i" || die "the recipe $id $REPLY, not $FRAMEWORK (set RAGBITS_INIT_FRAMEWORK)"
+    if [ "$remaining" = "$id" ]; then break; fi
+    remaining=${remaining#*,}
+  done
+  if [ -n "$RECIPES" ]; then ok "recipes: $RECIPES"; fi
+}
+
 choose_extensions() {
   SEARCH=0 SHARES=0 FEEDBACK=0 REPORTS=0 TOUR=0
   EXTENSIONS=${RAGBITS_INIT_EXTENSIONS:-}
@@ -802,10 +971,12 @@ preflight() {
     MODEL=""
     say "keeping existing .env — set $MODEL_ENV there"
     step 0 done "$FRAMEWORK · keeping existing .env"
+    choose_recipes
     choose_extensions
     return
   fi
   choose_model
+  choose_recipes
   choose_extensions
   local note=${MODEL:-default model}
   case "$FRAMEWORK:$MODEL" in
@@ -858,6 +1029,7 @@ scaffold() {
   local keep_env=0
   if [ -e "$PROJECT_DIR/.env" ] || [ -L "$PROJECT_DIR/.env" ]; then keep_env=1; fi
   set -- init --name "$NAME" --framework "$FRAMEWORK" --dir .
+  if [ -n "$RECIPES" ]; then set -- "$@" --recipes "$RECIPES"; fi
   if [ -n "$EXTENSIONS" ]; then set -- "$@" --extensions "$EXTENSIONS"; fi
   # A developer's RAGBITS_REPO would point the launcher at a checkout instead.
   (cd "$PROJECT_DIR" && env -u RAGBITS_REPO RAGBITS_DIST_URL="$DIST_URL" \
