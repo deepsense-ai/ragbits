@@ -59,7 +59,10 @@ ragbits-agents = { workspace = true }
 override-dependencies = ["openai>=2.20.0,<3.0.0"]
 # The fixed releases of these packages need Python 3.11, so Python 3.10 stays on the last version that supports it.
 constraint-dependencies = [
+    "dnspython>=2.9.2; python_version >= '3.11'",
     "pillow>=13.0.0; python_version >= '3.11'",
+    "soupsieve>=4.0.0; python_full_version >= '3.11.5'",
+    "unstructured>=0.24.0; python_version >= '3.11'",
 ]
 
 [tool.uv.workspace]
