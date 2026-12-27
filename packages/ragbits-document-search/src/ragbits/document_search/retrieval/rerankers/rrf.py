@@ -64,8 +64,12 @@ class ReciprocalRankFusionReranker(Reranker[RerankerOptions]):
         sorted_scores = sorted(scores.items(), key=lambda x: x[1], reverse=True)
 
         results = []
-        for element_id, score in sorted_scores[: merged_options.top_n or None]:
-            if not merged_options.score_threshold or score >= merged_options.score_threshold:
+        top_n = merged_options.top_n
+        top_n_limit = top_n if isinstance(top_n, int) and not isinstance(top_n, bool) else None
+        threshold = merged_options.score_threshold
+        has_threshold = isinstance(threshold, int | float) and not isinstance(threshold, bool)
+        for element_id, score in sorted_scores[:top_n_limit]:
+            if not has_threshold or score >= threshold:
                 if merged_options.override_score:
                     elements_map[element_id].score = score
                 results.append(elements_map[element_id])

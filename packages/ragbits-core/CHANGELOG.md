@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Return empty list from `InMemoryVectorStore.list(limit=0)` instead of returning all entries.
 - Allow litellm releases above 1.82.6, except the compromised 1.82.7 and 1.82.8, so that installations can get the fixes for CVE-2026-37004 and CVE-2026-49468
 - Allow sentence-transformers 5.x in the `local` extra, so that installations can get the fix for CVE-2026-68770
 - Allow logfire 4.x in the `logfire` extra. logfire 3.x could not be installed together with the unstructured versions that fix CVE-2026-71428.
