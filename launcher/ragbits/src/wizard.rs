@@ -10,7 +10,7 @@ use inquire::{Confirm, MultiSelect, Select, Text};
 use crate::config::{self, ProjectRecord};
 use crate::dist::Packages;
 use crate::skills::Tool;
-use crate::{brand, coding_agent, scaffold};
+use crate::{brand, coding_agent, recipes, scaffold};
 
 pub async fn run() -> Result<()> {
     println!("Welcome to {} — let's get an agent running.\n", brand::BRAND_DISPLAY);
@@ -38,6 +38,22 @@ pub async fn create_new() -> Result<()> {
         .iter()
         .find(|(_, display, _)| *display == framework_display)
         .expect("selected from the same list");
+
+    let mut picked = recipes::all()?;
+    picked.retain(|recipe| recipe.supports(framework));
+    if !picked.is_empty() {
+        let offered = picked.iter().map(|r| format!("{} — {}", r.title, r.goal)).collect();
+        let chosen: Vec<usize> = MultiSelect::new("Recipes to start from:", offered)
+            .with_help_message(
+                "space to pick, enter to confirm — each one is a file in recipes/, none is fine",
+            )
+            .raw_prompt()?
+            .iter()
+            .map(|choice| choice.index)
+            .collect();
+        let ids: Vec<&str> = chosen.iter().map(|&at| picked[at].id.as_str()).collect();
+        picked = recipes::choose(&ids.join(","), framework)?;
+    }
 
     let mut tool_options: Vec<String> = Tool::all()
         .into_iter()
@@ -69,7 +85,7 @@ pub async fn create_new() -> Result<()> {
         .filter(|&candidate| Some(candidate) == tool || coding_agent::available(candidate))
         .collect();
     scaffold::preflight_tools(&dir, &tools)?;
-    scaffold::render(&name, framework, &dir, &packages, &extensions)?;
+    scaffold::render(&name, framework, &dir, &packages, &extensions, &picked)?;
     scaffold::ensure_env(&dir)?;
     println!("scaffolded {} (packages from {})", dir.display(), packages.describe());
     scaffold::ensure_chat_dist(&packages)?;
@@ -114,6 +130,7 @@ pub async fn create_new() -> Result<()> {
     config::restrict_to_owner(&config_path)?;
     println!("configured {name:?} on port {port}");
     println!("its values are in config.py, its extensions one file each in extensions/");
+    report_recipes(&picked);
     println!("next: add your model key to .env (created from .env.example)");
 
     if let Some(tool) = tool {
@@ -137,6 +154,18 @@ pub async fn create_new() -> Result<()> {
     Ok(())
 }
 
+/// Say which recipes the project has, and which variables they still need.
+fn report_recipes(picked: &[recipes::Recipe]) {
+    if picked.is_empty() {
+        return;
+    }
+    let titles: Vec<&str> = picked.iter().map(|recipe| recipe.title.as_str()).collect();
+    println!("recipes, one file each in recipes/: {}", titles.join(", "));
+    for variable in recipes::required(picked) {
+        println!("set {} in .env: {}", variable.name, variable.description);
+    }
+}
+
 /// Non-interactive scaffold+configure (`ragbits init --name x --framework pydantic_ai`): the same
 /// deterministic path the wizard takes, minus the prompts and the coding-agent hand-off.
 pub async fn create_scripted(
@@ -144,11 +173,13 @@ pub async fn create_scripted(
     framework: &str,
     dir: Option<PathBuf>,
     extensions: &[String],
+    recipe_list: Option<&str>,
 ) -> Result<()> {
     config::validate_name(name)?;
     if !scaffold::FRAMEWORKS.iter().any(|(id, _, _)| *id == framework) {
         bail!("unknown framework {framework:?}");
     }
+    let picked = recipes::choose(recipe_list.unwrap_or(""), framework)?;
     let mut cfg = config::Config::default();
     let dir = match dir {
         Some(dir) => dir,
@@ -156,7 +187,7 @@ pub async fn create_scripted(
     };
     let packages = Packages::locate()?;
     scaffold::preflight_tools(&dir, &Tool::all())?;
-    scaffold::render(name, framework, &dir, &packages, extensions)?;
+    scaffold::render(name, framework, &dir, &packages, extensions, &picked)?;
     scaffold::ensure_env(&dir)?;
     scaffold::ensure_chat_dist(&packages)?;
     for tool in Tool::all() {
@@ -189,5 +220,6 @@ pub async fn create_scripted(
     std::fs::write(&config_path, toml::to_string_pretty(&cfg)?)?;
     config::restrict_to_owner(&config_path)?;
     println!("scaffolded {} and configured {name:?} on port {port}", dir.display());
+    report_recipes(&picked);
     Ok(())
 }

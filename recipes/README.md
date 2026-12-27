@@ -37,8 +37,8 @@ An unknown key, a missing required key or a wrong type is an error for every con
 | `outfit` | string | yes | The id of the rabbit's outfit. The artwork is in `website/init`. |
 | `[welcome]` | table | yes | `title` and `message` (strings, one line, the message at most 160 characters) and `conversation_starters` (1 to 4 strings). |
 | `[[env]]` | array of tables | no | One per variable the recipe itself reads. Not the model or its key: those belong to the framework. |
-| `env.name` | string | yes | `[A-Z][A-Z0-9_]*`. |
-| `env.description` | string | yes | One line, no `"""` and no backslash. |
+| `env.name` | string | yes | `[A-Z][A-Z0-9_]*`. In lower case it must not be a field `config.py` already has, such as `model`. |
+| `env.description` | string | yes | One line, no `"""`, no backslash, and no `"` at the end: it becomes a docstring. |
 | `env.required` | boolean | yes | Needed for the recipe to do its job. Never needed to start the server. |
 | `env.secret` | boolean | yes | Whether the console must hide the value. |
 | `env.offline` | string | no | The value the offline test sets. Without it the variable is unset. Never a real credential. |
@@ -83,13 +83,15 @@ example or a website page, not a recipe.
 
 ## What `init` writes
 
-With no recipe picked, a project has no `recipes/` and no line about them. With at least one, the
-lines the templates mark `# ragbits:recipes` are kept, and `config.py` and `.env.example` change:
+With no recipe picked, a project has no `recipes/` and no line about them. A template line that ends with
+`# ragbits:recipes` is written only when at least one is picked, and one that ends with
+`# ragbits:no-recipes` only when none is. The marker itself is never written. With at least one recipe,
+`config.py` and `.env.example` change too:
 
 - `[welcome]` replaces the values of class `Welcome`. Strings are written as JSON string literals,
   which are also valid Python.
 - Each `[[env]]` entry that `config.py` does not already bind becomes a field named after the variable in
-  lower case, and a commented line in `.env.example`:
+  lower case, and a commented line under `# --- recipes ---` in `.env.example`:
 
 ```python
     # secret = true: the last field of class Secrets, read as config.secrets.slack_bot_token
@@ -131,13 +133,25 @@ Link to a website page as `../../website/pages/agents.md#anchor` and to a recipe
 ## Offline rule
 
 Every recipe, alone and with all the others, starts and completes a turn with no API key and no network,
-on Pydantic AI's `test` model:
+with `PYDANTIC_AI_MODEL=test`:
 
 - Importing the module and running `setup` contact nothing. Clients are made on first use.
 - A missing variable never stops the server. Leave the part that needs it out, or have its tool
   answer with a sentence that names the variable.
-- The `test` model calls every tool with made-up arguments (`"a"`, `0`). A tool returns something
-  readable for an unknown id or a bad value. It does not raise.
+- A tool returns something readable for an unknown id or a bad value. It does not raise. The tests call
+  every tool with made-up arguments (`"a"`, `0`).
+
+What answers in a new project is not Pydantic AI's own test model but the starter's `demo.py`, which
+says that its replies are a demo. It knows no recipe by name, and a recipe supplies nothing for it:
+
+| The message | The demo's reply |
+| --- | --- |
+| Has a file attached | The file's type and size, and that no model read it. |
+| Has an order number such as `A-1042` | The result of a sample order tool. |
+| Says "attached", with no file | That no file is attached. |
+| Anything else | What the first recipe tool that has exactly one required parameter returned for the message, in module name order. Without such a tool: how to see a tool call and how to connect a model. |
+
+So a lookup tool that takes one text shows its real result offline.
 
 ## What each consumer does
 
@@ -176,7 +190,8 @@ on Pydantic AI's `test` model:
   recipe's tools and instructions. With no recipe, the project has no trace of them.
 - Remove `*_API_KEY`, `RAGBITS_*` and every variable the manifests name, set the offline values, disable
   every installed extension not in `extensions`, and refuse outgoing connections.
-- With `pydantic_ai`, send the first starter. Expect `RUN_FINISHED` and no `RUN_ERROR`.
+- With `pydantic_ai`, send the first starter. Expect `RUN_FINISHED`, no `RUN_ERROR` and a reply labelled
+  as a demo.
 - Check the combination rules over the whole set, that imports are covered by the dependencies, that
   every file is on the page, and that the page names each required variable.
 - What a text turn does not reach (an attachment, a webhook) gets a test of its own in the test file.

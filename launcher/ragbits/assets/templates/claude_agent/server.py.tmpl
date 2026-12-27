@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import extensions
 import rb2
+import recipes  # ragbits:recipes
 from config import config
 from rb2.web import WebChannel
 from rb2.adapters.claude import ClaudeAgentAdapter
@@ -24,6 +25,7 @@ welcome copy, the limits) lives in config.py, where the console can change the e
 while it runs; its extensions are one file each in extensions/; and `ragbits dev` opens
 a coding agent in the project to make those changes.
 """
+SYSTEM_PROMPT += recipes.instructions()  # ragbits:recipes
 
 app = rb2.create_app()
 # Every value this project reads is in config.py. The console's App config page lists them and
@@ -31,6 +33,8 @@ app = rb2.create_app()
 app.set_app_config(config)
 # One file per configured extension, in extensions/: every module there is loaded.
 app.configure(rb2.load_extensions(extensions))
+# One file per recipe, in recipes/: uploads, channels and whatever else each one sets up.  # ragbits:recipes
+recipes.setup(app)  # ragbits:recipes
 # The landing page: what a visitor sees before the first message. Welcome copy and starter
 # chips are the web channel's, served from GET /api/config; their values are in config.py. The
 # channel is here because it is added here: none is on by default.
@@ -59,6 +63,7 @@ adapter = ClaudeAgentAdapter(
     # in a chat, on the machine the server runs on. Name the ones it should have, e.g. ["WebSearch"].
     builtin_tools=[],
 )
+adapter.tools += [rb2.declare_tool(tool).bind(tool) for tool in recipes.tools()]  # ragbits:recipes
 app.add_adapter(adapter)
 
 if __name__ == "__main__":

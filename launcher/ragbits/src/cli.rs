@@ -74,6 +74,10 @@ pub enum Command {
         /// file in extensions/ (feedback, search, shares, bugreports, onboarding).
         #[arg(long)]
         extensions: Option<String>,
+        /// Non-interactive: recipes to start from, comma-separated, such as help-centre. Each is a
+        /// file in recipes/. An id it does not know lists the ones it does.
+        #[arg(long)]
+        recipes: Option<String>,
     },
     /// Open your coding agent in the project dir, with skills refreshed.
     Dev {

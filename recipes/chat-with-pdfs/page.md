@@ -19,7 +19,7 @@ ragbits up
 
 Open the chat, attach a PDF and ask about it.
 
-To try the chat without a key, use Pydantic AI and add `PYDANTIC_AI_MODEL=test` to `.env`. The upload works and the reply is synthetic: the test model does not read the file.
+To try the chat without a key, use Pydantic AI and add `PYDANTIC_AI_MODEL=test` to `.env`. The upload works, and a scripted reply says that the file arrived and that no model read it.
 
 ## How it works {#how-it-works}
 
