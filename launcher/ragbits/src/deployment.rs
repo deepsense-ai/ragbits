@@ -33,12 +33,23 @@ pub async fn probe(port: u16) -> Result<Option<u32>> {
     Ok(discover(port, None).await?.map(|(pid, _)| pid))
 }
 
-pub async fn project_state(port: u16, pid: u32, generation: &str) -> Result<String> {
+/// What a launcher tells a reader of its private state about its project.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ProjectAnswer {
+    pub state: String,
+    /// Why the project is not healthy, when its last start says.
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+pub async fn project_answer(port: u16, pid: u32, generation: &str) -> Result<ProjectAnswer> {
     anyhow::ensure!(probe(port).await? == Some(pid), "launcher identity changed");
     let (found, response) =
         discover(port, Some(generation)).await?.context("launcher is not listening")?;
     anyhow::ensure!(found == pid, "a different launcher is running");
-    Ok(response["state"].as_str().context("missing local project state")?.to_owned())
+    serde_json::from_value(response).context("missing local project state")
 }
 
 async fn discover(port: u16, generation: Option<&str>) -> Result<Option<(u32, serde_json::Value)>> {

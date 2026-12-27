@@ -11,7 +11,7 @@ use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 use crate::config::{Config, ProjectRecord, ProviderConfig};
-use crate::provider::local::LocalProvider;
+use crate::provider::local::{LocalProvider, StartReport};
 use crate::provider::{InstanceView, Provider, REFRESH_INTERVAL};
 
 use crate::proxy::{self, HttpClient};
@@ -233,6 +233,13 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     if let Some(crate::config::Project { name, record }) = &config.project {
         provider.check_supported(name, record)?;
     }
+    // Before anything copies the record: from here on it says where the project really listens.
+    if let (Provider::Local(local), Some(project)) = (provider.as_ref(), &mut config.project) {
+        let chosen = project.record.revisions.is_empty()
+            && std::env::var(brand::ENV_PROJECT_PORT).is_ok_and(|port| !port.is_empty());
+        local.claim_ports(&project.name, &mut project.record, chosen).await?;
+        owner.set_project(&config)?;
+    }
     let instances = InstanceView::default();
     // Mode discovery, and the boot check left for the scheduler: a project configured for an
     // execution mode this provider does not run must fail here, not when a user's first turn is
@@ -306,7 +313,11 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         }
 
         if foreground {
-            print_addresses(&*state.config.read().await)?;
+            let report = match provider.as_ref() {
+                Provider::Local(local) => local.report(),
+                Provider::Remote(_) => Default::default(),
+            };
+            print_addresses(&*state.config.read().await, &report)?;
         }
 
         // Seed the routing view before the listener opens, so the very first request routes from a
@@ -395,7 +406,13 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
                         if let Some(crate::config::Project { name, record }) = project {
                             answer["state"] = match state.provider.as_ref() {
                                 Provider::Local(local) => {
-                                    serde_json::json!(local.readiness(&name, &record).await)
+                                    let report = local.report();
+                                    let ready = local.readiness(&name, &record).await;
+                                    if ready != "healthy" {
+                                        answer["problem"] = serde_json::json!(report.problem);
+                                    }
+                                    answer["warnings"] = serde_json::json!(report.warnings);
+                                    serde_json::json!(ready)
                                 }
                                 Provider::Remote(remote) => {
                                     serde_json::json!(remote.state(&name, &record).await)
@@ -547,8 +564,9 @@ async fn follow_log(path: PathBuf, mut position: u64, prefix: String) {
     }
 }
 
-/// What a developer opens next: the chat, the console, and the log the terminal is echoing.
-fn print_addresses(config: &Config) -> Result<()> {
+/// What a developer opens next: the chat, the console, and the log the terminal is echoing. Then
+/// whatever the start has to tell them, which the log lines above have scrolled past.
+fn print_addresses(config: &Config, report: &StartReport) -> Result<()> {
     println!();
     if let Some(name) = config.project_name() {
         let chat =
@@ -557,6 +575,12 @@ fn print_addresses(config: &Config) -> Result<()> {
         println!("  console   {}{}", config.browser_url(), brand::CONSOLE_PATH);
         if matches!(config.provider, ProviderConfig::Local) {
             println!("  log       {}", crate::config::agent_log_path(name)?.display());
+        }
+        for warning in &report.warnings {
+            println!("\n  warning: {warning}");
+        }
+        if let Some(problem) = &report.problem {
+            println!("\n  {name} is not running: {problem}");
         }
     }
     println!();

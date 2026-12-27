@@ -123,14 +123,43 @@ pub async fn probe_health(
     }
 }
 
-/// What `/health` says beyond "alive": the installed `ragbits` version of the process that answered
-/// (`contract/agent-image/v1.md`), or `None` when the instance is down, answered something other
-/// than JSON, or predates the field. The console turns that `None` into "unknown", never "stale".
-pub async fn fetch_ragbits_version(
+/// Whose server answered `/health`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// The instance asked for, or a server that does not say which instance it is.
+    Expected,
+    /// A server that names another instance, or says no launcher started it (`None`).
+    Another(Option<String>),
+    /// Nothing healthy answered.
+    Nothing,
+}
+
+/// Probe `/health` and check that `instance` is the one answering. A port two processes were told
+/// to use answers for whichever bound it, so a bare 200 does not prove the instance is up
+/// (`contract/agent-image/v1.md`: the answer names `RAGBITS_INSTANCE_ID`).
+pub async fn probe_instance(
     client: &crate::proxy::HttpClient,
-    upstream: &crate::upstream::Upstream,
+    upstream: &Upstream,
+    instance: &str,
     timeout: Duration,
-) -> Option<String> {
+) -> Answer {
+    match tokio::time::timeout(timeout, fetch_health(client, upstream)).await {
+        Ok(Some(body)) => attribute(&body, instance),
+        _ => Answer::Nothing,
+    }
+}
+
+fn attribute(body: &[u8], instance: &str) -> Answer {
+    let health: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    match health.get("instance") {
+        None => Answer::Expected,
+        Some(serde_json::Value::String(id)) if id == instance => Answer::Expected,
+        Some(other) => Answer::Another(other.as_str().map(str::to_owned)),
+    }
+}
+
+/// The body of a successful `/health` answer.
+async fn fetch_health(client: &crate::proxy::HttpClient, upstream: &Upstream) -> Option<Vec<u8>> {
     use http_body_util::BodyExt;
 
     let uri: hyper::Uri = upstream.uri("/health").ok()?;
@@ -139,11 +168,24 @@ pub async fn fetch_ragbits_version(
         .uri(uri)
         .body(axum::body::Body::empty())
         .ok()?;
-    let response = tokio::time::timeout(timeout, client.request(request)).await.ok()?.ok()?;
+    let response = client.request(request).await.ok()?;
     if !response.status().is_success() {
         return None;
     }
-    let bytes = response.into_body().collect().await.ok()?.to_bytes();
+    // Whatever listens on the port may answer without end.
+    let body = http_body_util::Limited::new(response.into_body(), 64 * 1024);
+    Some(body.collect().await.ok()?.to_bytes().to_vec())
+}
+
+/// What `/health` says beyond "alive": the installed `ragbits` version of the process that answered
+/// (`contract/agent-image/v1.md`), or `None` when the instance is down, answered something other
+/// than JSON, or predates the field. The console turns that `None` into "unknown", never "stale".
+pub async fn fetch_ragbits_version(
+    client: &crate::proxy::HttpClient,
+    upstream: &crate::upstream::Upstream,
+    timeout: Duration,
+) -> Option<String> {
+    let bytes = tokio::time::timeout(timeout, fetch_health(client, upstream)).await.ok()??;
     let health: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     health.get("ragbits_version")?.as_str().map(str::to_owned)
 }
@@ -301,6 +343,20 @@ mod tests {
     fn tcp_uri_is_loopback() {
         let uri = Upstream::Tcp(8101).uri("/api/config?x=1").expect("valid uri");
         assert_eq!(uri.to_string(), "http://127.0.0.1:8101/api/config?x=1");
+    }
+
+    #[test]
+    fn a_health_answer_is_attributed_to_the_instance_it_names() {
+        let answer = |body: &str| attribute(body.as_bytes(), "shop");
+        assert_eq!(answer(r#"{"status": "ok", "instance": "shop"}"#), Answer::Expected);
+        assert_eq!(
+            answer(r#"{"status": "ok", "instance": "desk"}"#),
+            Answer::Another(Some("desk".into()))
+        );
+        assert_eq!(answer(r#"{"status": "ok", "instance": null}"#), Answer::Another(None));
+        // A server that is not ragbits's own says nothing about it.
+        assert_eq!(answer("ok\n"), Answer::Expected);
+        assert_eq!(answer(r#"{"status": "ok"}"#), Answer::Expected);
     }
 
     #[tokio::test]
