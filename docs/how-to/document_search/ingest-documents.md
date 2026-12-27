@@ -204,6 +204,8 @@ Running an ingest pipeline can be time-consuming, depending on your expected loa
 
     If you need even better performance, you can use the [`RayDistributedIngestStrategy`][ragbits.document_search.ingestion.strategies.RayDistributedIngestStrategy] strategy. By default, when run outside of a Ray cluster, the Ray Core library will parallelize the processing of documents on the local machine, using available CPU cores.
 
+    If you call `ray.init()` or `ray start` yourself and run your script with `uv run`, Ray starts its workers with the same `uv run` options in a new environment. Pass every extra you need, e.g. `uv run --extra ray python script.py`, or, for a cluster on this machine only, set `RAY_ENABLE_UV_RUN_RUNTIME_ENV=0` to use the current environment. Otherwise, the workers may fail to import Ray and the ingestion never finishes.
+
     When run inside a Ray cluster, the Ray Core library will parallelize the processing of documents across the nodes in the cluster. There are several ways of sending documents to the Ray cluster for processing, but using Ray Jobs API is by far the most recommended one.
 
     To use Ray Jobs API, you should prepare the processing script and the documents to be processed, and then submit the job to the Ray cluster.
