@@ -1,0 +1,31 @@
+name: Check the public site
+
+# GitHub runs schedules from the default branch only, so the daily run starts once v2 is `main`.
+# Until then, each promotion in deploy-docs.yml calls this workflow.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  quick-start:
+    if: github.repository == 'deepsense-ai/ragbits'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy/site
+      - name: Follow the released README against ragbits.dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 deploy/site/live_check.py

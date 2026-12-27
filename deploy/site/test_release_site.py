@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import live_check
 import release_site
 import routes
 import url_map
@@ -108,3 +109,12 @@ download_release .
             )
         with self.assertRaises(ValueError):
             routes.promote(live, "wrong", "a" * 40, "2.0.0rc2", "a" * 64)
+
+    def test_live_check_follows_the_readme(self):
+        readme = (release_site.ROOT / "README.md").read_text()
+        script = live_check.quick_start(readme)
+        self.assertTrue(script.startswith("curl -fsSL https://ragbits.dev/init"))
+        self.assertIn("def order_status", script)
+        self.assertNotIn(live_check.FOREGROUND, script)
+        with self.assertRaises(ValueError):
+            live_check.quick_start(readme.replace("ragbits status --json", "ragbits status"))

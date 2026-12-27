@@ -96,3 +96,7 @@ jobs:
         env:
           PROJECT: ${{ vars.GCP_PROJECT }}
         run: deploy/site/promote.sh dist/public
+
+  check:
+    needs: deploy
+    uses: ./.github/workflows/check-site.yml

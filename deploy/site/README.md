@@ -45,6 +45,13 @@ repository, deployment workflow, environment and approved refs. The account need
 backend bucket, list, create, read and update object metadata in the release bucket, validate
 and update the URL map, poll global operations and invalidate the CDN cache.
 
+### Check the public site
+
+After each promotion, `check-site.yml` follows the released README on Linux and macOS against
+ragbits.dev. It also fails when the site, PyPI and GitHub offer different versions, so expect a
+failure between publishing a tag and promoting it. The daily schedule only runs from the
+default branch. Run the same check locally, in a temporary home, with `python3 deploy/site/live_check.py`.
+
 ### Installer contract
 
 `GET /version` returns the active Python version as plain text, for example `2.0.0rc2`. Each
