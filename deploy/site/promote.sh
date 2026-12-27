@@ -15,7 +15,7 @@ bucket=$(gcloud compute backend-buckets describe ragbits-static --format='value(
 gcloud compute url-maps describe ragbits-site --global --format=json > "$work/live.json"
 python3 "$here/routes.py" "$work/live.json" "$PROJECT" "$revision" "$version" "$digest" > "$work/new.json"
 gcloud compute url-maps validate --source="$work/new.json" --global --load-balancing-scheme=EXTERNAL_MANAGED --format=json |
-    jq -e '.loadSucceeded and .testPassed'
+    jq -e '.result.loadSucceeded and .result.testPassed'
 
 upload() {
     local source=$1 dest=$2 copy=$3
