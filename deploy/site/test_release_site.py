@@ -91,7 +91,12 @@ download_release .
         old = "/releases/" + "a" * 40
         rules = live["pathMatchers"][0]["routeRules"]
         for letter in ("b", "c", "b"):
+            live["status"] = {"quotaUsage": {"units": "154"}}
             live = routes.promote(live, "example", letter * 40, "2.0.0rc2", letter * 64)
+            self.assertNotIn("status", live)
+            self.assertEqual(
+                [t["path"] for t in live["tests"] if "expectedOutputUrl" not in t], ["/versions/v2.0.0rc2/SHA256SUMS"]
+            )
             self.assertEqual(len(rules), 10)
             self.assertEqual(rules[4]["routeAction"]["urlRewrite"]["pathPrefixRewrite"], old + "/wheels/")
             self.assertEqual(

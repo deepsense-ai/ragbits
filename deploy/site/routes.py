@@ -24,7 +24,8 @@ def promote(live, project, revision, version, digest):
     if not re.fullmatch(r"/releases/[a-f0-9]{40}(-[a-f0-9]{64})?", old):
         raise ValueError("Unknown release prefix")
     prefix = f"/releases/{revision}-{digest}"
-    for field in ("creationTimestamp", "selfLink", "kind", "id", "fingerprint"):
+    # Output-only fields, which gcloud refuses in an imported map.
+    for field in ("creationTimestamp", "selfLink", "kind", "id", "fingerprint", "status"):
         live.pop(field, None)
     for obj in (live, matcher):
         obj["defaultRouteAction"]["urlRewrite"]["pathPrefixRewrite"] = prefix
@@ -74,7 +75,9 @@ def promote(live, project, revision, version, digest):
         base + "/SHA256SUMS": base + "/SHA256SUMS",
     }
     live["tests"] = [
-        {"host": "ragbits.dev", "path": path, "service": backend, "expectedOutputUrl": target}
+        {"host": "ragbits.dev", "path": path, "service": backend}
+        # Google reports an empty output URL for a path that is served unchanged.
+        | ({} if target == path else {"expectedOutputUrl": target})
         for path, target in cases.items()
     ]
     return live
