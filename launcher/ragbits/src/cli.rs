@@ -317,7 +317,7 @@ pub async fn list(remote: &RemoteArg, json: bool) -> Result<()> {
                 project.path
             );
             for line in project.problem.iter().chain(&project.warnings) {
-                println!("  {line}");
+                println!("  {}", line.replace('\n', "\n  "));
             }
         } else {
             println!("no project here — run `{}` in a directory with a server.py", brand::BRAND);

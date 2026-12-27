@@ -347,7 +347,7 @@ pub async fn up_detached(cfg: config::Config, options: WaitOptions, restart: boo
         bail!(
             "project startup failed ({state}); launcher available for diagnosis — see {}{}",
             log_path.display(),
-            project.problem.map(|problem| format!("\n{problem}")).unwrap_or_default()
+            project.problem.map(|text| format!("\n{text}")).unwrap_or_default()
         );
     }
     Ok(())

@@ -31,6 +31,7 @@ mod metrics;
 mod project_config;
 mod provider;
 mod proxy;
+mod rb2_version;
 mod registry;
 mod remote;
 mod reports;

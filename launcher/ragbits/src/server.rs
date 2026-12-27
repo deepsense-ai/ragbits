@@ -577,10 +577,10 @@ fn print_addresses(config: &Config, report: &StartReport) -> Result<()> {
             println!("  log       {}", crate::config::agent_log_path(name)?.display());
         }
         for warning in &report.warnings {
-            println!("\n  warning: {warning}");
+            println!("\n  warning: {}", warning.replace('\n', "\n  "));
         }
         if let Some(problem) = &report.problem {
-            println!("\n  {name} is not running: {problem}");
+            println!("\n  {name} is not running: {}", problem.replace('\n', "\n  "));
         }
     }
     println!();

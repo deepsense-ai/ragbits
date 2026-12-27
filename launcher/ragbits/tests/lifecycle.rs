@@ -412,3 +412,36 @@ fn another_projects_answer_never_makes_this_one_healthy() {
     let result = project.cmd(&["up", "-d", "--wait", "--timeout", "4"]).output().unwrap();
     assert!(!result.status.success(), "another project's server was accepted as this one");
 }
+
+/// An `rb2` of another release is named with the command that updates it: beside the failure when
+/// the project does not come up, and as a warning, never a refusal, when it does.
+#[test]
+fn an_rb2_of_another_release_is_reported_with_the_command_that_updates_it() {
+    let project = Project::attributed("probe", free_ports().0);
+    let root = project.0.path();
+    // Stands in for the real one, which would install packages.
+    fs::create_dir(root.join("bin")).unwrap();
+    fs::write(root.join("bin/uv"), "#!/bin/sh\nexec python3 server.py\n").unwrap();
+    fs::set_permissions(root.join("bin/uv"), std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .unwrap();
+    project.rewrite(|config| config.replace(ATTRIBUTED_SERVER, r#"["uv","run","server.py"]"#));
+    fs::write(root.join("pyproject.toml"), "[project]\nname='p'\ndependencies=['rb2']\n").unwrap();
+    fs::create_dir_all(root.join(".venv/lib/python3.12/site-packages/rb2-1.0.0.dist-info"))
+        .unwrap();
+    let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
+    let up = || project.cmd(&["up", "-d", "--wait"]).env("PATH", &path).output().unwrap();
+
+    let result = up();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let stdout = String::from_utf8_lossy(&result.stdout).into_owned();
+    assert!(stdout.contains("rb2 1.0.0"), "{stdout}");
+    assert!(stdout.contains("uv add rb2=="), "{stdout}");
+    project.run(&["down"]);
+
+    fs::write(root.join("server.py"), "raise AttributeError('add_agent')\n").unwrap();
+    let result = up();
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+    assert!(stderr.contains("exited before becoming healthy"), "{stderr}");
+    assert!(stderr.contains("rb2 1.0.0") && stderr.contains("uv add rb2=="), "{stderr}");
+}
