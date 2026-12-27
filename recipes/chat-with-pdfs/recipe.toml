@@ -1,0 +1,33 @@
+id = "chat-with-pdfs"
+title = "Chat with attached PDFs"
+goal = "Attach PDFs to a message, then ask about them for the rest of the conversation."
+order = 10
+framework = "pydantic_ai"
+dependencies = []
+extensions = []
+
+[model]
+env = "PYDANTIC_AI_MODEL"
+default = "openai:gpt-4o-mini"
+offline = "test"
+
+[welcome]
+title = "Ask about a PDF"
+message = "Attach one or more PDFs with the button in the composer, then ask. They stay readable for the rest of this conversation, and only this one."
+conversation_starters = [
+    "Summarise the attached PDF in five bullet points.",
+    "List every date and amount in the attached PDF, with page numbers.",
+    "Compare the attached PDFs. Where do they disagree?",
+]
+
+[[env]]
+name = "OPENAI_API_KEY"
+description = "The OpenAI API key, for the default model."
+required = true
+secret = true
+
+[[env]]
+name = "ANTHROPIC_API_KEY"
+description = "The Anthropic API key, when PYDANTIC_AI_MODEL names an anthropic: model."
+required = false
+secret = true
