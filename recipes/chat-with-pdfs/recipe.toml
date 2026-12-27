@@ -2,6 +2,7 @@ id = "chat-with-pdfs"
 title = "Chat with PDFs"
 goal = "Attach PDFs to a message, then ask about them for the rest of the conversation."
 order = 10
+requires = "2.0.0rc2"
 frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
 dependencies = []
 extensions = []

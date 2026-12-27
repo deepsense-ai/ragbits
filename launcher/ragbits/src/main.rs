@@ -32,6 +32,7 @@ mod project_config;
 mod provider;
 mod proxy;
 mod rb2_version;
+mod recipe_source;
 mod recipes;
 mod registry;
 mod remote;

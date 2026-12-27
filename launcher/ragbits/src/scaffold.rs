@@ -313,7 +313,7 @@ pub fn render(
         // A JSON string is a TOML one: a requirement may hold quotes, in an environment marker.
         dependencies.push_str(&format!("    {},\n", serde_json::Value::from(requirement)));
     }
-    let recipe_files = recipes::files(recipes)?;
+    let recipe_files = recipes::files(recipes);
     let slug = adapter_slug(framework)?;
     let (model_env, model_default) = model_setting(framework)?;
     let (house_style_type, house_style_doc) = house_style(framework);
@@ -327,7 +327,7 @@ pub fn render(
         .collect();
     all.extend(per_extension);
     for relative in
-        all.iter().map(|(path, _)| path).chain(recipe_files.iter().map(|(path, _)| path))
+        all.iter().map(|(path, _)| path.as_str()).chain(recipe_files.iter().map(|(path, _)| *path))
     {
         check_destination(target, Path::new(relative), false)?;
     }
@@ -369,13 +369,13 @@ pub fn render(
         written.push((relative_path, rendered));
     }
     add_recipes(&mut written, recipes)?;
-    let templated = written.iter().map(|(path, text)| (path, text.as_bytes()));
-    for (relative_path, contents) in templated.chain(recipe_files.iter().map(|(p, c)| (p, *c))) {
+    let templated = written.iter().map(|(path, text)| (path.as_str(), text.as_str()));
+    for (relative_path, contents) in templated.chain(recipe_files) {
         let path = target.join(relative_path);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        write_new(&path, contents)?;
+        write_new(&path, contents.as_bytes())?;
     }
     Ok(())
 }
@@ -692,12 +692,8 @@ mod tests {
         for framework in frameworks() {
             for picked in recipes::tests::selections(framework) {
                 let files = rendered_from(framework, &[], &picked);
-                for (path, contents) in recipes::files(&picked).unwrap() {
-                    assert_eq!(
-                        file(&files, &path).as_bytes(),
-                        contents,
-                        "{path} is copied as it is"
-                    );
+                for (path, contents) in recipes::files(&picked) {
+                    assert_eq!(file(&files, path), contents, "{path} is copied as it is");
                 }
                 for (name, content) in &files {
                     assert!(!content.contains("ragbits:recipes"), "{framework}/{name}");
@@ -767,7 +763,7 @@ mod tests {
 
     #[test]
     fn preflight_protects_every_generated_path_before_rendering() {
-        let picked = recipes::all().unwrap();
+        let picked = crate::recipe_source::tests::shipped_recipes();
         for (file, _) in rendered_from("pydantic_ai", &every_extension(), &picked) {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(file);
