@@ -300,3 +300,115 @@ fn wait_requires_every_local_revision_even_when_one_is_serving() {
         .success());
     assert_eq!(project.status()["launcher"], "running");
 }
+
+/// A server that answers `/health` as ragbits does: with the instance the launcher named.
+const ATTRIBUTED_SERVER: &str = r#"["python3","server.py"]"#;
+const ATTRIBUTED_SOURCE: &str = r#"
+import json, os, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"status": "ok", "instance": os.environ.get("RAGBITS_INSTANCE_ID")}).encode())
+    def log_message(self, *args): pass
+time.sleep(float(os.environ.get("WARMUP", "0")))
+HTTPServer(("127.0.0.1", int(os.environ["PORT"])), Health).serve_forever()
+"#;
+
+impl Project {
+    /// A project configured on `port`, named `name`.
+    fn attributed(name: &str, port: u16) -> Self {
+        let project = Self::new(ATTRIBUTED_SERVER);
+        fs::write(project.0.path().join("server.py"), ATTRIBUTED_SOURCE).unwrap();
+        project.rewrite(|config| {
+            let rest = config.split_once("[project]").unwrap().0.to_owned();
+            format!("{rest}[project]\nname='{name}'\nport={port}\ncommand={ATTRIBUTED_SERVER}\n")
+        });
+        project
+    }
+
+    fn rewrite(&self, edit: impl FnOnce(String) -> String) {
+        let path = self.0.path().join("ragbits.toml");
+        let config = fs::read_to_string(&path).unwrap();
+        fs::write(path, edit(config)).unwrap();
+    }
+}
+
+fn get(port: u64) -> String {
+    use std::io::{Read, Write};
+    let mut conn = std::net::TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+    conn.write_all(b"GET /health HTTP/1.0\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    conn.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+/// Every new project is configured on the same port. Two of the same name, started together, both
+/// found it free, and one launcher then reported the other's server as its own healthy one.
+#[test]
+fn two_projects_on_one_port_started_together_each_get_their_own_server() {
+    let port = free_ports().0;
+    let projects = [Project::attributed("twin", port), Project::attributed("twin", port)];
+    let starts: Vec<_> = projects
+        .iter()
+        .map(|project| project.cmd(&["up", "-d", "--wait"]).env("WARMUP", "1").spawn().unwrap())
+        .collect();
+    let mut warned = 0;
+    for start in starts {
+        let result = start.wait_with_output().unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        warned += usize::from(
+            String::from_utf8_lossy(&result.stdout).contains(&format!("port {port} is taken")),
+        );
+    }
+    assert_eq!(warned, 1, "one of the two moved, and said so");
+    let ports: Vec<u64> = projects
+        .iter()
+        .map(|project| {
+            let status = project.status();
+            assert_eq!(status["project"]["state"], "healthy");
+            status["project"]["port"].as_u64().unwrap()
+        })
+        .collect();
+    assert!(ports.contains(&u64::from(port)));
+    assert_ne!(ports[0], ports[1], "status names the port each project really listens on");
+    for port in ports {
+        assert!(get(port).contains("twin"));
+    }
+    // The configuration is the developer's: the port it names is tried again on the next start.
+    for project in &projects {
+        let config = fs::read_to_string(project.0.path().join("ragbits.toml")).unwrap();
+        assert!(config.contains(&format!("port={port}")));
+    }
+}
+
+#[test]
+fn a_port_chosen_for_this_run_is_not_replaced_and_the_refusal_names_it() {
+    let holder = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = holder.local_addr().unwrap().port();
+    let project = Project::attributed("probe", free_ports().0);
+    let result = project
+        .cmd(&["up", "-d", "--wait"])
+        .env("RAGBITS_PROJECT_PORT", port.to_string())
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+    assert!(stderr.contains(&format!("port {port} of probe is taken")), "{stderr}");
+}
+
+/// The answer on the port is another project's: ours never binds, and must never read as healthy.
+#[test]
+fn another_projects_answer_never_makes_this_one_healthy() {
+    // The command starts the other server itself, so it appears after the launcher's port check.
+    let project = Project::attributed("probe", free_ports().0);
+    project.rewrite(|config| {
+        config.replace(
+            ATTRIBUTED_SERVER,
+            r#"["sh","-c","RAGBITS_INSTANCE_ID=other exec python3 server.py"]"#,
+        )
+    });
+    let result = project.cmd(&["up", "-d", "--wait", "--timeout", "4"]).output().unwrap();
+    assert!(!result.status.success(), "another project's server was accepted as this one");
+}
