@@ -4,13 +4,13 @@
 
 use std::path::PathBuf;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use inquire::{Confirm, MultiSelect, Select, Text};
 
 use crate::config::{self, ProjectRecord};
 use crate::dist::Packages;
 use crate::skills::Tool;
-use crate::{brand, coding_agent, scaffold};
+use crate::{brand, coding_agent, recipe_source, recipes, scaffold};
 
 pub async fn run() -> Result<()> {
     println!("Welcome to {} — let's get an agent running.\n", brand::BRAND_DISPLAY);
@@ -38,6 +38,8 @@ pub async fn create_new() -> Result<()> {
         .iter()
         .find(|(_, display, _)| *display == framework_display)
         .expect("selected from the same list");
+
+    let (picked, source) = pick_recipes(framework).await?;
 
     let mut tool_options: Vec<String> = Tool::all()
         .into_iter()
@@ -69,7 +71,7 @@ pub async fn create_new() -> Result<()> {
         .filter(|&candidate| Some(candidate) == tool || coding_agent::available(candidate))
         .collect();
     scaffold::preflight_tools(&dir, &tools)?;
-    scaffold::render(&name, framework, &dir, &packages, &extensions)?;
+    scaffold::render(&name, framework, &dir, &packages, &extensions, &picked)?;
     scaffold::ensure_env(&dir)?;
     println!("scaffolded {} (packages from {})", dir.display(), packages.describe());
     scaffold::ensure_chat_dist(&packages)?;
@@ -114,6 +116,7 @@ pub async fn create_new() -> Result<()> {
     config::restrict_to_owner(&config_path)?;
     println!("configured {name:?} on port {port}");
     println!("its values are in config.py, its extensions one file each in extensions/");
+    report_recipes(&picked, &source);
     println!("next: add your model key to .env (created from .env.example)");
 
     if let Some(tool) = tool {
@@ -137,6 +140,43 @@ pub async fn create_new() -> Result<()> {
     Ok(())
 }
 
+/// Ask which recipes to start from, and fetch them. Returns them and where they came from.
+async fn pick_recipes(framework: &str) -> Result<(Vec<recipes::Recipe>, String)> {
+    let catalog = match recipe_source::Catalog::open().await {
+        Ok(catalog) => catalog,
+        Err(error) => {
+            println!("no recipes to pick from: {error}");
+            return Ok(Default::default());
+        }
+    };
+    let offered = catalog.offered(framework);
+    if offered.is_empty() {
+        return Ok(Default::default());
+    }
+    let lines = offered.iter().map(|(_, title, goal)| format!("{title} — {goal}")).collect();
+    let ids: Vec<&str> = MultiSelect::new("Recipes to start from:", lines)
+        .with_help_message(
+            "space to pick, enter to confirm — each one is a file in recipes/, none is fine",
+        )
+        .raw_prompt()?
+        .iter()
+        .map(|choice| offered[choice.index].0)
+        .collect();
+    Ok((catalog.choose(&ids.join(","), framework).await?, catalog.describe()))
+}
+
+/// Say which recipes the project has, where they came from and which variables they still need.
+fn report_recipes(picked: &[recipes::Recipe], source: &str) {
+    if picked.is_empty() {
+        return;
+    }
+    let titles: Vec<&str> = picked.iter().map(|recipe| recipe.title.as_str()).collect();
+    println!("recipes from {source}, one file each in recipes/: {}", titles.join(", "));
+    for variable in recipes::required(picked) {
+        println!("set {} in .env: {}", variable.name, variable.description);
+    }
+}
+
 /// Non-interactive scaffold+configure (`ragbits init --name x --framework pydantic_ai`): the same
 /// deterministic path the wizard takes, minus the prompts and the coding-agent hand-off.
 pub async fn create_scripted(
@@ -144,10 +184,21 @@ pub async fn create_scripted(
     framework: &str,
     dir: Option<PathBuf>,
     extensions: &[String],
+    recipe_list: Option<&str>,
 ) -> Result<()> {
     config::validate_name(name)?;
     if !scaffold::FRAMEWORKS.iter().any(|(id, _, _)| *id == framework) {
         bail!("unknown framework {framework:?}");
+    }
+    let recipe_list = recipe_list.unwrap_or("");
+    let (mut picked, mut source) = (Vec::new(), String::new());
+    // Without the flag nothing is asked of the site.
+    if recipe_source::split(recipe_list).next().is_some() {
+        let catalog = recipe_source::Catalog::open()
+            .await
+            .context("--recipes needs the recipe list; init works without the flag")?;
+        picked = catalog.choose(recipe_list, framework).await?;
+        source = catalog.describe();
     }
     let mut cfg = config::Config::default();
     let dir = match dir {
@@ -156,7 +207,7 @@ pub async fn create_scripted(
     };
     let packages = Packages::locate()?;
     scaffold::preflight_tools(&dir, &Tool::all())?;
-    scaffold::render(name, framework, &dir, &packages, extensions)?;
+    scaffold::render(name, framework, &dir, &packages, extensions, &picked)?;
     scaffold::ensure_env(&dir)?;
     scaffold::ensure_chat_dist(&packages)?;
     for tool in Tool::all() {
@@ -189,5 +240,6 @@ pub async fn create_scripted(
     std::fs::write(&config_path, toml::to_string_pretty(&cfg)?)?;
     config::restrict_to_owner(&config_path)?;
     println!("scaffolded {} and configured {name:?} on port {port}", dir.display());
+    report_recipes(&picked, &source);
     Ok(())
 }
