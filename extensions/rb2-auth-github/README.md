@@ -1,6 +1,6 @@
 # rb2-auth-github
 
-Sign in with GitHub for [`rb2-auth`](../rb2-auth/README.md). Imports as `rb2.auth_github`.
+Sign in with GitHub for [`rb2-auth`](https://ragbits.dev/ext-auth.html). Imports as `rb2.auth_github`.
 
 ```bash
 GITHUB_CLIENT_ID=...
@@ -8,8 +8,7 @@ GITHUB_CLIENT_SECRET=...
 GITHUB_ORG=acme   # optional second lock on the organization, see below
 ```
 
-Browser sign-in is the launcher's, so declare GitHub there too
-:
+Browser sign-in is the launcher's, so declare GitHub there too:
 
 ```toml
 [[server.console_auth.providers]]

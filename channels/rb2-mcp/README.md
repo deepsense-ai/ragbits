@@ -35,8 +35,7 @@ The endpoint is `/mcp` (`path=` changes it). Every request carries a bearer the 
   (`auth(authorization_server=True)`),
   and sends the person to sign in through the launcher and consent. The token it gets opens this
   endpoint only.
-- **A service account** uses a key an operator mints on the console's Channels page
-  :
+- **A service account** uses a key an operator mints on the console's Channels page:
   `Authorization: Bearer ragbits_sk_…`. Naming a new account there creates it.
 
 What a caller sees is decided per request from the account's current record: a tool or resource whose

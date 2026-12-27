@@ -2,9 +2,33 @@
 name = "rb2-db"
 version = "2.0.0rc2"
 description = "Embedded storage for ragbits agent servers: a redb file with module-namespaced tables"
+readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+keywords = ["ragbits", "database", "embedded", "redb", "sqlite", "postgresql"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Database :: Database Engines/Servers",
+    "Typing :: Typed",
+]
 dependencies = ["msgpack>=1"]
+
+[project.urls]
+Homepage = "https://ragbits.dev"
+Documentation = "https://ragbits.dev/operate-configure.html#storage"
+Source = "https://github.com/deepsense-ai/ragbits/tree/main/core/rb2-db"
+Issues = "https://github.com/deepsense-ai/ragbits/issues"
+Changelog = "https://github.com/deepsense-ai/ragbits/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2,<4"]

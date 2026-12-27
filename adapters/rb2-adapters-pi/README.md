@@ -59,4 +59,4 @@ reply. A crash fails its own turn with the tail of Pi's stderr; the next turn st
 fresh process from the journal. Concurrent conversations are concurrent processes.
 
 `app.agent`-style function registration is not supported — serve `PiAgentAdapter` directly. See
-`examples/pi_agent/` for a runnable server.
+[`examples/pi_travel`](https://github.com/deepsense-ai/ragbits/tree/main/examples/pi_travel) for a runnable server.

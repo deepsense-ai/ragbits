@@ -5,12 +5,35 @@ description = "User-filed bug reports for the ragbits serving layer — a serve 
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+keywords = ["ragbits", "agents", "chat", "bug-reports", "feedback"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Communications :: Chat",
+]
 dependencies = [
     "rb2>=2.0.0rc2,<3",
     "fastapi>=0.115",
     "rb2-db>=2.0.0rc2,<3",
     "httpx>=0.27",
 ]
+
+[project.urls]
+Homepage = "https://ragbits.dev"
+Documentation = "https://ragbits.dev/ext-bugreports.html"
+Source = "https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-bugreports"
+Issues = "https://github.com/deepsense-ai/ragbits/issues"
+Changelog = "https://github.com/deepsense-ai/ragbits/blob/main/CHANGELOG.md"
 
 [project.entry-points."rb2.extensions"]
 bugreports = "rb2.bugreports:extension"

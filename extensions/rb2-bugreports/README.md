@@ -28,4 +28,4 @@ consent, and only the turns the filer selected when the report names `message_id
 For such a selection `GitHubIssue` and `SlackMessage` never link the source conversation: their
 `conversation_url` links only the excerpt a `ReviewerShare` made of it,
 so without a `ReviewerShare` they link nothing. The entry point configures none. See
-Bug reports.
+[Bug reports](https://ragbits.dev/ext-bugreports.html).

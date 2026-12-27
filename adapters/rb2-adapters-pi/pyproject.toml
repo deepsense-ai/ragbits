@@ -5,12 +5,34 @@ description = "Pi coding agent adapter for the ragbits AG-UI serving layer — i
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+keywords = ["ragbits", "agents", "ag-ui", "pi", "coding-agent", "adapter"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
 # No Python SDK: Pi is driven as a subprocess (`pi --mode rpc`), so the only runtime requirement
 # beyond ragbits is the `pi` CLI on PATH (npm i -g @earendil-works/pi-coding-agent).
 dependencies = [
     "rb2>=2.0.0rc2,<3",
     "ag-ui-protocol>=0.1.19",
 ]
+
+[project.urls]
+Homepage = "https://ragbits.dev"
+Documentation = "https://ragbits.dev/agents.html#per-sdk"
+Source = "https://github.com/deepsense-ai/ragbits/tree/main/adapters/rb2-adapters-pi"
+Issues = "https://github.com/deepsense-ai/ragbits/issues"
+Changelog = "https://github.com/deepsense-ai/ragbits/blob/main/CHANGELOG.md"
 
 [project.entry-points."rb2.adapters"]
 pi = "rb2.adapters.pi"
