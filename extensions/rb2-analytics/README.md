@@ -7,7 +7,7 @@ dashboard the launcher serves. **Per project** — a scan covers a project's who
 agent it registers included.
 
 The distribution ships one extension, `analytics`. Write-time annotation is a distribution of its
-own, [`rb2-annotations`](../rb2-annotations/README.md).
+own, [`rb2-annotations`](https://ragbits.dev/ext-annotations.html).
 Install it explicitly to enable write-time annotations. The `annotations(...)` factory is
 `rb2.annotations.annotations`, and nothing here exports it.
 
@@ -176,15 +176,15 @@ plus in-process providers, served through two launcher-signed operations
 (`GET /api/analytics/datasets`, `POST /api/analytics/datasets/{id}/query`) and rendered by the same
 console page. `native=False`
 serves only the datasets. See
-Application analytics datasets and
-[`examples/analytics_datasets`](../../examples/analytics_datasets/README.md).
+[Application analytics datasets](https://ragbits.dev/analytics-datasets.html) and
+[`examples/analytics_datasets`](https://github.com/deepsense-ai/ragbits/tree/main/examples/analytics_datasets).
 
 ## Insights
 
 Discovery is served whenever the feature is on, even with no dataset, because it also answers the
 module's Insights readiness block — `insights: {contract, state, summary, checks, next_action}`,
 one check per quality dataset being served
-([`contract/insights/v1.md`](../../contract/insights/v1.md) §4). Analytics reports
+([`contract/insights/v1.md`](https://github.com/deepsense-ai/ragbits/blob/main/contract/insights/v1.md) §4). Analytics reports
 `ready`, or `unconfigured` when it serves neither the native read model nor a dataset; it never
 scans to decide.
 

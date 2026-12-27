@@ -5,12 +5,34 @@ description = "Operator-run agent simulations (scenarios, personas, tasks, check
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+keywords = ["ragbits", "agents", "simulation", "testing", "personas"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "rb2>=2.0.0rc2,<3",
     "rb2-db>=2.0.0rc2,<3",
     "fastapi>=0.115",
     "pydantic>=2.7",
 ]
+
+[project.urls]
+Homepage = "https://ragbits.dev"
+Documentation = "https://ragbits.dev/ext-simulations.html"
+Source = "https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-simulations"
+Issues = "https://github.com/deepsense-ai/ragbits/issues"
+Changelog = "https://github.com/deepsense-ai/ragbits/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # `PydanticSimulatedUser` duck-types an injected agent and never imports pydantic_ai itself; this

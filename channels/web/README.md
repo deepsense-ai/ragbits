@@ -76,29 +76,10 @@ resolution. It also loads the widget and registers each plugin in Node, outside 
 
 ### Consuming from another project
 
-Until the packages are on a registry, add this repo as a git submodule and list the packages as
-workspace members of your project — the same shape this workspace uses, and the same
-`npm run build` in each:
-
-```jsonc
-// package.json of the host project
-{
-  "workspaces": [
-    "vendor/ragbits/channels/web/packages/*",
-    "vendor/ragbits/extensions/rb2-settings/src/rb2/settings/ui"
-  ],
-  "dependencies": {
-    "@ragbits/agui": "^2.0.0-rc.2",
-    "@ragbits/agui-react": "^2.0.0-rc.2",
-    "@ragbits/chat": "^2.0.0-rc.2",
-    "@ragbits/settings": "^2.0.0-rc.2"
-  }
-}
-```
+The packages are on npm. Install the libraries and the UI of each extension you use:
 
 ```bash
-npm install
-npm run build -w @ragbits/agui -w @ragbits/agui-react -w @ragbits/chat -w @ragbits/settings
+npm install @ragbits/chat @ragbits/agui @ragbits/agui-react @ragbits/settings
 ```
 
 ```tsx

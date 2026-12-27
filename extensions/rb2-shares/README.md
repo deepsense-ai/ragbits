@@ -11,7 +11,7 @@ Without it a deployment is **owner-only**: core's `OwnerOnlyAccess` default give
 its owner and to nobody else.
 
 Sharing needs a real, named principal and a user directory to name other people with — both come
-from whatever extension contributes identity (`rb2-auth` in this repo). This package imports
+from whatever extension contributes identity (such as `rb2-auth`). This package imports
 nothing from `rb2-auth`; it goes through `rb2.serve.identity`'s seam, so any identity
 contributor works.
 

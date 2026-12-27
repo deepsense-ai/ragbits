@@ -75,4 +75,4 @@ stream records whatever usage it had received; OpenAI sends usage in the last ch
 abort can record 0 tokens.
 
 `rb2.core.registration` resolves this module automatically for `framework="pydantic_ai"`;
-see `examples/pydantic_travel/server.py` for the end-to-end flow.
+see [`examples/pydantic_travel`](https://github.com/deepsense-ai/ragbits/tree/main/examples/pydantic_travel) for the end-to-end flow.

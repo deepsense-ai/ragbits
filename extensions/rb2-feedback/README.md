@@ -10,7 +10,7 @@ merges stored ratings into the owner's conversation replay.
 
 `feedback(conversation_rating=True)` also offers a conversation's owner one current **conversation
 rating** — an integer 0–5, where 0 is a rating and no row is *unrated*
-(`contract/insights/v1.md` §3). It is off by default and is the application's choice, never a console
+([`contract/insights/v1.md`](https://github.com/deepsense-ai/ragbits/blob/main/contract/insights/v1.md) §3). It is off by default and is the application's choice, never a console
 setting:
 
 - `/api/config` announces it at `features.feedback.conversation_rating`
