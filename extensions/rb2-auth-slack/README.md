@@ -1,6 +1,6 @@
 # rb2-auth-slack
 
-Sign in with Slack for [`rb2-auth`](../rb2-auth/README.md). Imports as `rb2.auth_slack`.
+Sign in with Slack for [`rb2-auth`](https://ragbits.dev/ext-auth.html). Imports as `rb2.auth_slack`.
 
 Slack's sign-in is OpenID Connect, so it sits on the same seat as Google: the ID token is verified
 against Slack's published keys and identity comes from it.

@@ -1,6 +1,6 @@
 # rb2-auth-google
 
-Google sign-in for [`rb2-auth`](../rb2-auth/README.md). Imports as `rb2.auth_google`.
+Google sign-in for [`rb2-auth`](https://ragbits.dev/ext-auth.html). Imports as `rb2.auth_google`.
 
 Installing it offers a Google button wherever the environment configures a client and the app states
 no provider list of its own:

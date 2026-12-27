@@ -1,6 +1,6 @@
 # rb2-voice-elevenlabs
 
-ElevenLabs as a voice provider for [`rb2-voice`](../rb2-voice/README.md): **Scribe** transcribes
+ElevenLabs as a voice provider for [`rb2-voice`](https://ragbits.dev/ext-voice.html): **Scribe** transcribes
 (`/v1/speech-to-text`, default model `scribe_v1`) and ElevenLabs TTS speaks
 (`/v1/text-to-speech/{voice_id}`, default model `eleven_multilingual_v2`, MP3 44.1 kHz).
 

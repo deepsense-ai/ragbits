@@ -3,7 +3,7 @@
 The desktop channel for ragbits: a project's agent one hotkey away. After setup, your pet stays
 in the bottom-right corner. **Hold** the hotkey to talk, **tap** it or click the pet to type.
 Short answers appear beside the pet; longer text, code and rich content open a native overlay
-sidebar. The pet is the one selected in the [`pets`](../../extensions/rb2-pets) extension;
+sidebar. The pet is the one selected in the [`pets`](https://ragbits.dev/ext-pets.html) extension;
 without a selected pet the app shows the project's symbol. Authentication and interactive web
 content open in the person's default browser. There is no embedded browser.
 
@@ -32,7 +32,7 @@ app = (
 
 `desktop(...)` takes suggestions the app boots on — `title`, `hotkey`, `agent` (the agent the app's
 turns ask for) and `speak_replies`. The pet is the `pets` extension's and voice is the `voice`
-extension's ([`rb2-voice`](../../extensions/rb2-voice/README.md)); the channel only reads whether
+extension's ([`rb2-voice`](https://ragbits.dev/ext-voice.html)); the channel only reads whether
 each is on, and the app asks `/api/pets` and `/api/voice/*` itself. `add_channel("desktop")` adds
 the channel with the defaults.
 
@@ -70,7 +70,7 @@ For the app to sign people in, serve the project as an OAuth authorization serve
 Add the web channel too for interactive content opened from the sidebar at `/conversation/<id>`.
 
 A complete application — the agent, both channels, voice from whichever keys are set, and the pet —
-is [`examples/desktop_assistant`](../../examples/desktop_assistant/README.md):
+is [`examples/desktop_assistant`](https://github.com/deepsense-ai/ragbits/tree/main/examples/desktop_assistant):
 `mise run examples:desktop-assistant` starts it and the app together.
 
 ## App
