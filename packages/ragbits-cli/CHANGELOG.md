@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.6.3 (2026-12-27)
+
+- ragbits-core updated to version v1.6.3
+
 ## 1.6.2 (2026-03-26)
 
 - ragbits-core updated to version v1.6.2
