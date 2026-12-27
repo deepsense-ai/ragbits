@@ -7,6 +7,7 @@
 #
 # RAGBITS_DIST_URL overrides the serving origin. RAGBITS_INSTALL_DIR sets the
 # CLI directory, XDG_DATA_HOME holds the chat UI, RAGBITS_NO_UV=1 skips uv installation.
+# UV_NO_MODIFY_PATH=1 keeps uv's own installer away from your shell profiles.
 # RAGBITS_INIT_DIR and RAGBITS_INIT_NAME choose the project directory and name.
 # RAGBITS_INIT_TOOL=claude|codex|pi|none selects the coding agent.
 # RAGBITS_INIT_NO_AGENT=1 skips hand-off. RAGBITS_INIT_PLAIN=1 skips menus.
@@ -421,6 +422,38 @@ download_release() {
   download_verified chat.tar.gz "$tmp/chat.tar.gz" "$tmp/SHA256SUMS" || return 1
 }
 
+# What is about to be written, before anything is. Printed directly: the drawn interface starts below it.
+announce() {
+  local PROJECT_DIR="${RAGBITS_INIT_DIR:-$PWD}"
+  printf '  %s\n' "This script installs, without sudo:" \
+    "  ragbits CLI → $BIN_DIR/ragbits" \
+    "  chat UI     → ${XDG_DATA_HOME:-$HOME/.local/share}/ragbits/chat"
+  if command -v uv >/dev/null 2>&1; then
+    :
+  elif [ "${RAGBITS_NO_UV:-}" = 1 ]; then
+    echo "    uv          → skipped (RAGBITS_NO_UV=1); creating a project needs it"
+  else
+    printf '  %s\n' "  uv          → with uv's own installer, which may edit your shell profiles" \
+      "                (UV_NO_MODIFY_PATH=1 leaves them alone, RAGBITS_NO_UV=1 skips uv)"
+  fi
+  if [ "$1" = 1 ]; then
+    printf '  %s\n' "It creates no project and starts no coding agent."
+  else
+    if existing_project; then
+      printf '  %s\n' "Then it refreshes the ragbits skills of the project in $PROJECT_DIR"
+    elif [ "$FANCY" = 1 ] && [ -z "${RAGBITS_INIT_DIR:-}" ]; then
+      printf '  %s\n' "Then it asks where to create a project, and downloads its Python packages."
+    else
+      printf '  %s\n' "Then it creates a project in $PROJECT_DIR and downloads its Python packages."
+    fi
+    if [ -z "$NO_AGENT" ] && [ "${RAGBITS_INIT_TOOL:-}" != none ]; then
+      printf '  %s\n' "At a terminal it can then open your coding agent (RAGBITS_INIT_NO_AGENT=1 skips that)."
+    fi
+    printf '  %s\n' "For the tools alone, run it with --install-only."
+  fi
+  echo
+}
+
 # One function, called on the last line: a download cut short runs nothing.
 main() {
   local install_only=0 on_path=0
@@ -452,6 +485,7 @@ main() {
   export PATH
 
   if [ "$install_only" = 1 ]; then
+    announce 1
     resolve_release
     install_artifacts || die "the installer failed"
     if [ "$on_path" = 0 ]; then printf '  Add to PATH: export PATH="%s:$PATH"\n' "$BIN_DIR"; fi
@@ -459,10 +493,9 @@ main() {
     return
   fi
 
-  if want_fancy; then
-    FANCY=1
-    ui_begin
-  fi
+  if want_fancy; then FANCY=1; fi
+  announce 0
+  if [ "$FANCY" = 1 ]; then ui_begin; fi
 
   preflight
   resolve_release

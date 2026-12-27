@@ -172,6 +172,45 @@ def test_static_install(installer, tmp_path):
     assert (project / ".env").read_text().strip() == origin
 
 
+def test_announces_before_writing(installer, tmp_path):
+    run, project, _ = installer
+    tools = run("--install-only").stdout
+    assert tools.index(f"{tmp_path}/.local/bin/ragbits") < tools.index("installing the ragbits CLI")
+    assert f"{tmp_path}/.local/share/ragbits/chat" in tools
+    assert "creates no project and starts no coding agent" in tools
+    assert "shell profiles" not in tools  # uv is already there
+
+    # The PATH a machine without uv has. Its installer is replaced: only our half is under test.
+    (tmp_path / "uv").unlink()
+    (tmp_path / "curl").write_text(
+        """#!/bin/sh
+case "$*" in
+  *https://astral.sh/uv/install.sh*)
+    for dest; do :; done
+    echo 'echo "no-modify=$UV_NO_MODIFY_PATH" > "$HOME/uv-installer"' > "$dest"
+    printf '#!/bin/sh\\n' > "$HOME/.local/bin/uv" && chmod +x "$HOME/.local/bin/uv" ;;
+  *) exec /usr/bin/curl "$@" ;;
+esac
+"""
+    )
+    (tmp_path / "curl").chmod(0o755)
+    skipped = run(check=False)
+    assert skipped.returncode and "skipped (RAGBITS_NO_UV=1)" in skipped.stdout
+    assert not (tmp_path / "uv-installer").exists()
+    assert not list(project.iterdir())
+
+    full = run(RAGBITS_NO_UV="", RAGBITS_INIT_NO_AGENT="", UV_NO_MODIFY_PATH="1").stdout
+    assert full.index("may edit your shell profiles") < full.index("installing uv")
+    assert full.index(f"creates a project in {project}") < full.index("installing the ragbits CLI")
+    assert "open your coding agent (RAGBITS_INIT_NO_AGENT=1" in full
+    assert (tmp_path / "uv-installer").read_text() == "no-modify=1\n"
+
+    (project / "server.py").touch()
+    again = run().stdout
+    assert f"refreshes the ragbits skills of the project in {project}" in again
+    assert "creates a project" not in again and "coding agent" not in again
+
+
 @pytest.mark.parametrize(
     ("framework", "model", "key"),
     [

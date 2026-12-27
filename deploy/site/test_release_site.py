@@ -61,6 +61,28 @@ download_release .
                     if payload == "bad":
                         self.assertIn(b"checksum mismatch", result.stderr)
 
+    def test_announcement_precedes_the_network(self):
+        template = (release_site.ROOT / "website/init").read_text().replace("@DIST_URL@", release_site.ORIGIN)
+        script = template.replace("@ARTIFACT_SOURCE@", "github").removesuffix('main "$@"\n')
+        script += "curl() { echo network; return 7; }\n" + 'main "$@"\n'
+        with tempfile.TemporaryDirectory() as home:
+            env = {"HOME": home, "PATH": "/usr/bin:/bin", "RAGBITS_INIT_NO_AGENT": "1"}
+            for flags in (["--install-only"], []):
+                result = subprocess.run(
+                    ["bash", "-s", "--", *flags],
+                    input=script,
+                    cwd=home,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    start_new_session=True,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("could not fetch the current ragbits version", result.stderr)
+                self.assertTrue(result.stdout.lstrip().startswith("This script installs, without sudo:"))
+                self.assertIn(f"{home}/.local/bin/ragbits", result.stdout)
+                self.assertEqual(os.listdir(home), [])
+
     def test_only_matching_pypi_wheels(self):
         file = "rb2-2.0.0-py3-none-any.whl"
         wheel = dict(
