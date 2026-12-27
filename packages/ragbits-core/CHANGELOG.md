@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Allow litellm releases above 1.82.6, except the compromised 1.82.7 and 1.82.8, so that installations can get the fixes for CVE-2026-37004 and CVE-2026-49468
+- Allow sentence-transformers 5.x in the `local` extra, so that installations can get the fix for CVE-2026-68770
 - Fixed `LiteLLM` failing with recent litellm versions when the provider reports no token usage
 - Raise an error for non-positive batch sizes. A zero batch size previously skipped every input item.
 - Added support for pydantic models in `convert_function_to_function_schema`
