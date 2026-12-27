@@ -60,7 +60,7 @@ A recipe adds one ability to a new project, such as reading attached PDFs or ans
 ragbits init --name helpdesk --framework pydantic_ai --recipes chat-with-pdfs,help-centre
 ```
 
-Each recipe becomes a module in the project's `recipes/`, which you can edit like the rest of your code. An unknown id prints the recipes on offer. A recipe that does not support the framework or needs a newer Ragbits is refused, and then no project is written.
+Each recipe becomes a module in the project's `recipes/`, which you can edit like the rest of your code. An unknown id prints the recipes on offer. A recipe that does not support the framework or needs a newer Ragbits is refused, and then no project is written. [Recipes](recipes.html) lists them, with a page for each.
 
 Recipes are published between releases, so `ragbits init` downloads them from `<site>/recipes/v1` and [checks them](operate.html#checksums). `RAGBITS_RECIPES_URL` replaces that whole address: use HTTPS, or HTTP on this machine. Redirects are not followed. In a ragbits source checkout they come from its `recipes/` directory instead. With `--name` and `--framework` but no `--recipes`, nothing is downloaded for recipes.
 

@@ -1,0 +1,28 @@
+id = "track-answer-cost"
+title = "Track answer cost"
+goal = "See what every answer costs in tokens and dollars, and get a warning when one is too expensive."
+order = 60
+requires = "2.0.0rc3"
+frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
+dependencies = []
+extensions = ["analytics"]
+explain = [
+    "Logs the tokens and dollars of each answer.",
+    "Adds spend over time to the console.",
+    "Warns above a limit you set.",
+]
+outfit = "builder"
+
+[welcome]
+title = "Every answer has a price"
+message = "Ask anything. The project's log then shows what the answer cost, and the console adds it up."
+conversation_starters = [
+    "Explain prompt caching in two sentences.",
+    "Write a detailed comparison of three databases.",
+]
+
+[[env]]
+name = "ANSWER_COST_WARNING_USD"
+description = "Log a warning for an answer that costs more than this many US dollars, such as 0.05."
+required = false
+secret = false

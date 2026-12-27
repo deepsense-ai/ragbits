@@ -2,7 +2,8 @@
 
 A recipe adds one ability to a project: read attached PDFs, answer from an FAQ. People pick any number of
 them, in the installer or with `ragbits init --recipes a,b`. Each is also a page on the website
-(`recipe-<id>.html`) that shows the same files the command writes. The site publishes the recipes and
+(`recipe-<id>.html`) that shows the same files the command writes, and a file for coding agents
+(`recipe-<id>.md`) that also spells out every edit. The site publishes the recipes and
 `ragbits init` downloads the ones picked, so a recipe can be added or fixed between releases. Each names the
 oldest Ragbits version it works with in `requires`.
 
@@ -41,6 +42,7 @@ An unknown key, a missing required key or a wrong type is an error for every con
 | `extensions` | list of strings | yes, may be `[]` | Every extension id the recipe needs. Each adds `rb2-<id>`, with `_` written as `-`, and the file `init` has for it, if any. |
 | `explain` | list of strings | yes, 2 or 3 | What the installer shows beside the rabbit: what the recipe does and what it needs, such as an API key or a Slack app. At most 48 characters a line. |
 | `outfit` | string | yes | The id of the rabbit's outfit. The artwork is in `website/init`. |
+| `init` | boolean | no | `false` for a recipe that needs edits `ragbits init` cannot make, such as one in `server.py`. It is then only a page: neither the site's lists nor a launcher offer it. |
 | `[welcome]` | table | yes | `title` and `message` (strings, one line, the message at most 160 characters) and `conversation_starters` (1 to 4 strings). |
 | `[[env]]` | array of tables | no | One per variable the recipe itself reads. Not the model or its key: those belong to the framework. |
 | `env.name` | string | yes | `[A-Z][A-Z0-9_]*`. In lower case it must not be a field `config.py` already has, such as `model`. |
@@ -112,15 +114,28 @@ With no recipe picked, a project has no `recipes/` and no line about them. A tem
 
 ## page.md
 
+One source, two readers. `recipe-<id>.html` is this page as written, for people. `recipe-<id>.md` is for a coding agent:
+the build puts the files, packages, `config.py` fields and connecting lines first, taken from the manifest and the launcher's
+templates, and then the sections below. So write the page for a person, and keep exact
+names in it: the agent reads "How it works", "Connect it" and "Test it" word for word.
+
+Titles are commands: "Track answer cost", not "Cost tracking".
+
 No front matter: the title, lede and description come from the manifest. Then these `##`
-sections, all five, in this order, with these ids:
+sections, in this order, with these ids. Only "Connect it" may be left out:
 
 1. `## Goal {#goal}`: what the reader gets, and what this is not.
-2. `## Run it {#run-it}`: the `ragbits init` command with `--recipes <id>`, each required variable by
+2. `## Questions this answers {#questions}`: the questions the recipe came from, each as a `###` heading in the words
+   people search with, a short answer that is useful by itself, and a link to a public thread about it, under its own
+   title. Do not say how often it is asked without a number and a source.
+3. `## Run it {#run-it}`: the `ragbits init` command with `--recipes <id>`, each required variable by
    name, `ragbits up`, what to try, and how to run it without a key.
-3. `## How it works {#how-it-works}`: the included files and what happens in a turn.
-4. `## Change it {#change-it}`: the likely edits and where each is made.
-5. `## Limits {#limits}`: cost, scale, safety, and what was left out.
+4. `## Connect it {#connect-it}`: the edits outside `recipes/`, if the recipe needs any. An edit to `server.py` is a `diff`
+   fence that fits the template, under a `###` heading per framework when they differ. A test applies those.
+5. `## How it works {#how-it-works}`: the included files, a table of what connects to what, and what happens in a turn.
+6. `## Test it {#test-it}`: numbered steps with the exact input and the expected result, and one that must fail.
+7. `## Change it {#change-it}`: the likely edits and where each is made.
+8. `## Limits {#limits}`: cost, scale, safety, and what was left out.
 
 Include a file with an empty fence. The path is relative to this recipe's folder, the language is
 required, and the page shows it as `recipes/<path>`:
@@ -227,13 +242,13 @@ code that runs on the user's machine, trusted exactly as far as the site and its
 
 - `bin/recipe_files.py` writes `recipes/v1/` as above, from this directory. ragbits.dev gets it from the deployment
   workflow, which never removes a published recipe file (`deploy/site/README.md`).
-- Writes `recipe-<id>.html` from the `doc` layout, with `Recipe` as the eyebrow. Lists recipes in
+- `bin/recipe_pages.py` writes `recipe-<id>.html` from the `doc` layout, with `Recipe` as the eyebrow, `recipe-<id>.md`
+  for coding agents, and `recipes.md`, their list. Lists recipes in
   `order` in the sidebar, adds Previous / Next, and rebuilds when a file here changes.
 - Escapes included files as code. Does not run Markdown on them.
 - Rejects front matter, missing or reordered sections, a `file=` fence with a body or no language, a
   path outside the recipe or to `recipe.toml` or `page.md`, a missing file, and a link to a page or
   recipe that does not exist.
-- `bin/check_docs_refs.py` must learn that `recipe-<id>.html` exists before a website page links to one.
 
 **Tests** (offline, in CI)
 

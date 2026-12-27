@@ -1,0 +1,40 @@
+id = "connect-mcp-server"
+title = "Connect an MCP server"
+goal = "Let the agent use the tools of a remote MCP server, limited to the ones you allow."
+order = 40
+requires = "2.0.0rc3"
+frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
+dependencies = ["mcp>=1.29,<2"]
+extensions = []
+explain = [
+    "Uses the tools of one remote MCP server.",
+    "Read-only tools, until you name others.",
+    "Needs the server's URL, and often a token.",
+]
+outfit = "builder"
+
+[welcome]
+title = "Put your tools to work"
+message = "Ask for something the connected MCP server can do. Each tool call is shown with its arguments and result."
+conversation_starters = [
+    "Which tools can you use?",
+    "Pick a read-only tool and show me what it returns.",
+]
+
+[[env]]
+name = "MCP_SERVER_URL"
+description = "The MCP server's streamable HTTP address, such as https://example.com/mcp."
+required = true
+secret = false
+
+[[env]]
+name = "MCP_SERVER_TOKEN"
+description = "Sent to the MCP server as a bearer token. Leave it out for a server without sign-in."
+required = false
+secret = true
+
+[[env]]
+name = "MCP_ALLOWED_TOOLS"
+description = "The MCP tools the agent may call, separated by commas. Unset: those the server marks as read-only."
+required = false
+secret = false

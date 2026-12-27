@@ -4,6 +4,20 @@ A chat with an attach button that takes PDFs. You attach a contract or a report,
 
 This is for reading a few documents in one conversation. It is not a searchable PDF library: Ragbits does not extract text from the PDFs or index them, and a PDF attached in one conversation is unknown to every other.
 
+## Questions this answers {#questions}
+
+### How do I let users ask questions about a PDF they upload?
+
+Send the file to a model that reads PDFs, inside the message. For a few documents in one conversation you need no text extraction, no chunks and no vector store.
+
+Related: [Building a RAG chatbot where users can upload their own documents mid-conversation — how are you guys handling this?](https://stackoverflow.com/questions/79880260) (Stack Overflow).
+
+### How many tokens does a PDF cost?
+
+Its full count on each turn, because the file stays in the conversation. Add [Track answer cost](../track-answer-cost/page.md) to see the real number for your documents.
+
+Related: [How can I estimate or count input tokens for a PDF before sending it to AWS Bedrock, since CountTokens API doesn't support document input?](https://stackoverflow.com/questions/79898245) (Stack Overflow).
+
 ## Run it {#run-it}
 
 ```bash
@@ -28,11 +42,23 @@ The recipe is one file. It says which files the chat accepts and how the agent s
 ```python file="chat_with_pdfs.py"
 ```
 
+| Part | Connects to |
+| --- | --- |
+| `UPLOADS` | Read by `recipes.setup(app)` in `server.py`, which turns uploads on. The chat shows the attach button because of it. |
+| `INSTRUCTIONS` | Added to the agent's own by `recipes.instructions()`. |
+
 `server.py` turns uploads on with these limits, and `agent.py` adds the instructions to the agent's own (`server.py` with the Claude Agent SDK).
 
 1. The web chat sends the PDF inside the message. The server checks the declared type, the size and the count, and answers `RUN_ERROR` if one is outside the limits.
 2. The adapter passes the file to the SDK, which sends it to the model provider as a document.
 3. The file stays in the agent's memory of the conversation, so the model can read it again on later turns.
+
+## Test it {#test-it}
+
+1. Attach a PDF and ask for something that is written on its second page.
+2. Ask a follow-up question without attaching it again. The answer still uses the file.
+3. Attach an image. The chat refuses it, because only PDFs are in `allowed_mime_types`.
+4. Start a new conversation and ask about the file. The assistant does not know it.
 
 ## Change it {#change-it}
 

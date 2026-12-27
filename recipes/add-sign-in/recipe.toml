@@ -1,0 +1,37 @@
+id = "add-sign-in"
+title = "Add sign-in"
+goal = "Make people sign in before they chat, with a password or their Google account, and choose who runs the console."
+order = 100
+requires = "2.0.0rc3"
+init = false
+frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
+dependencies = []
+extensions = ["auth", "auth_google"]
+explain = [
+    "Password or Google sign-in.",
+    "Each person sees only their own chats.",
+]
+outfit = "support"
+
+[welcome]
+title = "You are signed in"
+message = "Your conversations are kept under your own account."
+conversation_starters = ["What can you help me with?"]
+
+[[env]]
+name = "GOOGLE_CLIENT_ID"
+description = "The OAuth client id from Google Cloud. Leave it out for password sign-in only."
+required = false
+secret = false
+
+[[env]]
+name = "GOOGLE_CLIENT_SECRET"
+description = "The secret of the same OAuth client."
+required = false
+secret = true
+
+[[env]]
+name = "CONSOLE_ADMINS"
+description = "E-mail addresses that get the console's admin role at their first sign-in, separated by commas."
+required = false
+secret = false

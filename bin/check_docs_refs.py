@@ -53,6 +53,10 @@ def check_links(path: Path, text: str) -> list[str]:
             page = WEBSITE_PAGES / file_part
             if page.suffix == ".html" and (page.with_suffix(".md").exists() or page.exists()):
                 continue
+            # Built from `recipes/` (`bin/recipe_pages.py`): a page for people and one for coding agents.
+            recipe = re.fullmatch(r"recipe-([a-z0-9-]+)\.(?:html|md)", file_part)
+            if file_part == "recipes.md" or (recipe and (ROOT / "recipes" / recipe[1] / "page.md").is_file()):
+                continue
             resolved = ROOT / file_part if file_part.startswith("skills/") else WEBSITE_PAGES.parent / file_part
         else:
             resolved = (path.parent / file_part).resolve()

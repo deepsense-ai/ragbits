@@ -1,0 +1,28 @@
+id = "remember-people"
+title = "Remember each person"
+goal = "Keep what a person asks the agent to remember, encrypted, and use it in all their later conversations."
+order = 50
+requires = "2.0.0rc3"
+frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
+dependencies = []
+extensions = ["memory"]
+explain = [
+    "Remembers what a person asks it to.",
+    "They can read, edit and delete every entry.",
+    "Needs an encryption key you generate.",
+]
+outfit = "support"
+
+[welcome]
+title = "Tell me once"
+message = "Say what to remember about you, then start a new conversation. Your entries are in the Memory panel."
+conversation_starters = [
+    "Remember that I prefer short answers in bullet points.",
+    "What do you remember about me?",
+]
+
+[[env]]
+name = "RAGBITS_MEMORY_KEY"
+description = "The Fernet key that encrypts memory entries. Without it memory is off. Changing it loses every entry."
+required = true
+secret = true

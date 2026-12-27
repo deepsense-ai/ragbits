@@ -80,6 +80,8 @@ RECIPES = dict(
         key=lambda recipe: recipe[1]["order"],
     )
 )
+#: Those `ragbits init` offers. The others need edits it cannot make, and are only pages.
+OFFERED = [recipe for recipe, manifest in RECIPES.items() if manifest.get("init", True)]
 RECIPE_VARIABLES = {variable["name"]: variable for m in RECIPES.values() for variable in m.get("env", [])}
 
 
@@ -136,6 +138,16 @@ def _add_recipes(project: Path, picked: list[str]) -> None:
     }.items():
         start = config.index(f"    {field} = ") + len(f"    {field} = ")
         config = config[:start] + value + config[config.index('\n    """', start) :]
+    for variable in {v["name"]: v for m in manifests for v in m.get("env", [])}.values():
+        mark = ", rb2.Secret()" if variable["secret"] else ""
+        field = (
+            f"""    {variable["name"].lower()}: Annotated[str | None, rb2.Env("{variable["name"]}"){mark}] = None\n"""
+        )
+        field += f'    """{variable["description"]}"""\n'
+        anchor, added = "    welcome: Welcome\n", f"{field}\n"
+        if variable["secret"]:
+            anchor, added = "\n\nclass Config(", f"\n{field}"
+        config = config.replace(anchor, added + anchor, 1)
     (project / "config.py").write_text(config)
 
 
@@ -219,6 +231,8 @@ def boot(project: Path, tmp_path: Path, *probes: str, **env: str) -> dict:
     dist = tmp_path / "dist"
     dist.mkdir(exist_ok=True)
     (dist / "index.html").write_text("<!doctype html><title>host app</title>")
+    bundled = sorted({name for name in env.get("KEEP_EXTENSIONS", "").split(",") if name})
+    (dist / "ragbits-ui.json").write_text(json.dumps({"plugins": bundled}))
     clean = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and not k.startswith("RAGBITS_")}
     for variable in RECIPE_VARIABLES:
         clean.pop(variable, None)
@@ -421,7 +435,7 @@ def _selections() -> list:
     """For every framework: each recipe that supports it, each pair, and all of them."""
     cases = []
     for framework in sorted(FRAMEWORKS):
-        offered = [recipe for recipe, manifest in RECIPES.items() if framework in manifest["frameworks"]]
+        offered = [recipe for recipe in OFFERED if framework in RECIPES[recipe]["frameworks"]]
         sizes = sorted({1, 2, len(offered)})
         picks = [list(pick) for size in sizes for pick in itertools.combinations(offered, size)]
         cases += [pytest.param(framework, pick, id=f"{framework}-{'+'.join(pick)}") for pick in picks]
@@ -442,7 +456,7 @@ def _run(project: Path, code: str, **env: str) -> dict:
 
 
 _AGENT_PROBE = """
-import inspect, json, os
+import asyncio, inspect, json, os
 os.environ.setdefault("RAGBITS_AUTH_DISABLED", "1")
 import recipes
 
@@ -464,7 +478,8 @@ else:
         text, tools = agent.INSTRUCTIONS, list(agent.agent._function_toolset.tools)
 for tool in recipes.tools():  # a value no real caller would send: a tool answers, it does not raise
     made_up = {"int": 0, "float": 0.0, "bool": False}
-    assert tool(**{name: made_up.get(p.annotation, "a") for name, p in inspect.signature(tool).parameters.items()})
+    answer = tool(**{name: made_up.get(p.annotation, "a") for name, p in inspect.signature(tool).parameters.items()})
+    assert asyncio.run(answer) if inspect.iscoroutine(answer) else answer
 recorder = Recorder()
 recipes.setup(recorder)
 print(json.dumps({
@@ -473,6 +488,20 @@ print(json.dumps({
     "expected": [tool.__name__ for tool in recipes.tools()], "tools": tools, "configured": recorder.configured,
 }))
 """
+
+
+def _edit_server(project: Path, recipe: str, framework: str) -> None:
+    """Make the edit the recipe's page tells people to make, as the page writes it."""
+    page = (REPO_ROOT / "recipes" / recipe / "page.md").read_text()
+    under = page.split(f"### {FRAMEWORKS[framework][0]}", 1)[1]
+    diff = re.search(r'^```diff title="server.py"\n(.*?)^```$', under, re.M | re.S)[1].replace("my-agent", project.name)
+    server = (project / "server.py").read_text()
+    for hunk in diff.split("@@\n"):
+        before = "".join(line[1:] for line in hunk.splitlines(True) if line[0] in " -")
+        after = "".join(line[1:] for line in hunk.splitlines(True) if line[0] in " +")
+        assert server.count(before) == 1, f"server.py does not hold what the page changes:\n{before}"
+        server = server.replace(before, after)
+    (project / "server.py").write_text(server)
 
 
 def test_the_recipes_are_found():
@@ -563,11 +592,335 @@ def test_offline_an_attached_pdf_arrives_and_is_not_said_to_be_read(picked, tmp_
     assert calls == [] and "No file is attached" in text
 
 
+def test_the_mcp_recipe_calls_only_the_tools_it_may(tmp_path):
+    """Against a real MCP server on this machine: its tools, the allow list, a failing tool, a server that is gone."""
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent", ["connect-mcp-server"])
+    probe = """
+import asyncio, json, os, socket, threading, time
+import uvicorn
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+
+server = FastMCP("shop")
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def stock(item: str) -> str:
+    return f"7 of {item}"
+@server.tool()
+def order(item: str) -> str:
+    return f"ordered {item}"
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def broken() -> str:
+    raise ValueError("out of order")
+with socket.socket() as free:
+    free.bind(("127.0.0.1", 0))
+    port = free.getsockname()[1]
+running = uvicorn.Server(uvicorn.Config(server.streamable_http_app(), port=port, log_level="error"))
+threading.Thread(target=running.run, daemon=True).start()
+while not running.started:
+    time.sleep(0.05)
+if "MCP_SERVER_URL" not in os.environ:
+    os.environ["MCP_SERVER_URL"] = f"http://127.0.0.1:{port}/mcp"
+
+from recipes.connect_mcp_server import call_mcp_tool, list_mcp_tools
+async def main():
+    print(json.dumps({
+        "listed": await list_mcp_tools(),
+        "stock": await call_mcp_tool("stock", '{"item": "lamps"}'),
+        "order": await call_mcp_tool("order", '{"item": "lamps"}'),
+        "broken": await call_mcp_tool("broken", "{}"),
+        "bad": await call_mcp_tool("stock", "lamps"),
+    }))
+asyncio.run(main())
+"""
+    out = _run(project, probe)
+    assert {tool["name"] for tool in out["listed"]["tools"]} == {"stock", "broken"}, "read-only tools by default"
+    assert out["listed"]["tools"][0]["input_schema"]["required"] == ["item"]
+    assert out["stock"] == {"result": "7 of lamps"}
+    assert "not allowed" in out["order"]["error"]
+    assert "out of order" in out["broken"]["error"] and "JSON object" in out["bad"]["error"]
+
+    out = _run(project, probe, MCP_ALLOWED_TOOLS="order")
+    assert [tool["name"] for tool in out["listed"]["tools"]] == ["order"]
+    assert out["order"] == {"result": "ordered lamps"} and "not allowed" in out["stock"]["error"]
+
+    assert "ConnectError" in _run(project, probe, MCP_SERVER_URL="http://127.0.0.1:1/mcp")["listed"]["error"]
+    assert "MCP_SERVER_URL" in _run(project, probe, MCP_SERVER_URL="")["listed"]["error"]
+
+
+def test_the_document_search_finds_by_vector_and_refuses_what_is_far(tmp_path):
+    """The whole path with the embedding call replaced: index at the start, search, cut-off, edit, re-index."""
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent", ["search-docs"])
+    probe = """
+import asyncio, json, os
+os.environ["RAGBITS_AUTH_DISABLED"] = "1"
+import rb2
+from recipes import search_docs as recipe
+
+calls = []
+async def embed(self, texts):  # one direction for each subject, and one for everything else
+    calls.append(len(texts))
+    subjects = [("home",), ("abroad", "another country"), ("laptop", "equipment")]
+    found = [[float(any(w in t.lower() for w in words)) for words in subjects] for t in texts]
+    return [[*f, float(not any(f)), *[0.0] * (recipe.DIMENSIONS - 4)] for f in found]
+recipe.OpenAIEmbeddings.embed_documents = embed
+
+import server
+from fastapi.testclient import TestClient
+with TestClient(server.app.fastapi()) as client:
+    ask = lambda text: client.portal.call(recipe.search_docs, text)
+    out = {"desk": ask("Who pays for my home desk?"), "indexed": sum(calls)}
+    # Sick leave shares the last direction, so take the passage away from the question instead.
+    recipe.MIN_SCORE = 1.1
+    out["far"] = ask("Who pays for my home desk?")
+    recipe.INDEX = "docs-edited"
+    recipe.MIN_SCORE = 0.3
+    out["edited"] = ask("Who pays for my home desk?")
+    out["indexes"] = [i.id for i in client.portal.call(recipe._store.indexes, rb2.config.default_tenant())]
+print(json.dumps(out))
+"""
+    out = _run(project, probe, OPENAI_API_KEY="not-a-key")
+    assert [p["source"] for p in out["desk"]["passages"]] == ["handbook.md, Home office"]
+    assert "400 EUR" in out["desk"]["passages"][0]["text"]
+    assert out["indexed"] == 5, "four passages once, and the question"
+    assert out["far"] == {"passages": [], "note": "Nothing in the documents is close to this question."}
+    assert out["edited"] == out["desk"] and out["indexes"] == ["docs-edited"], "the outdated index is deleted"
+
+
+def test_the_memory_recipe_carries_a_request_into_the_next_conversation(tmp_path):
+    from cryptography.fernet import Fernet
+
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent", ["remember-people"])
+    probe = """
+import asyncio, json, os
+os.environ["RAGBITS_AUTH_DISABLED"] = "1"
+from pydantic_ai.models.function import FunctionModel
+import agent, server
+from rb2.testing import TestClient
+
+seen = []
+async def stream(messages, info):
+    seen.append(str(messages) + str(info.instructions))
+    yield "ok"
+agent.agent.model = FunctionModel(stream_function=stream)
+
+async def main():
+    async with TestClient(server.app, user_id="maya", database="m.redb") as maya:
+        first = (await maya.send("Remember that I prefer bullet points.")).raise_for_error()
+        (await maya.send("Hello")).raise_for_error()
+    async with TestClient(server.app, user_id="tom", database="m.redb") as tom:
+        (await tom.send("Hello")).raise_for_error()
+    print(json.dumps({"saved": len(first.custom("memory.saved")), "seen": ["prefer bullet points" in s for s in seen]}))
+asyncio.run(main())
+"""
+    out = _run(project, probe, RAGBITS_MEMORY_KEY=Fernet.generate_key().decode())
+    assert out == {"saved": 1, "seen": [True, True, False]}, "in Maya's next conversation, and not in Tom's"
+
+
+def test_the_cost_recipe_prices_each_answer_and_warns_above_the_limit(tmp_path):
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent", ["track-answer-cost"])
+    probe = """
+import asyncio, json, logging
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from recipes import track_answer_cost as recipe
+
+lines = []
+handler = logging.Handler()
+handler.emit = lambda record: lines.append([record.levelname, record.getMessage()])
+recipe.logger.addHandler(handler)
+recipe.logger.setLevel("INFO")
+call = {"provider": "openai", "model": "gpt-4o-mini", "input_tokens": 1_000_000, "output_tokens": 0,
+        "at": datetime.now(timezone.utc)}
+async def answer(limit, calls):
+    ctx = SimpleNamespace(conversation_id="c1", llm_calls=calls)
+    await recipe.CostHooks(limit).after_commit(ctx, 0, None)
+asyncio.run(answer(None, [call]))
+asyncio.run(answer(0.01, [call, call]))
+asyncio.run(answer(0.01, [call, {**call, "model": "nobody-knows"}]))
+print(json.dumps(lines))
+"""
+    plain, dear, unpriced = _run(project, probe)
+    assert plain[0] == "INFO" and "$0.1500 for 1 model calls (gpt-4o-mini)" in plain[1]
+    assert dear[0] == "WARNING" and "$0.3000" in dear[1] and "conversation c1, turn 0" in dear[1]
+    assert unpriced[0] == "INFO" and "unpriced" in unpriced[1], "never a sum that leaves a call out"
+
+    result = boot(project, tmp_path, "TURN", KEEP_EXTENSIONS="analytics", PYDANTIC_AI_MODEL="test")
+    assert "analytics" in result["config"]["features"]
+
+
+_ANSWER_LIKE_A_MODEL = """
+import agent
+from pydantic_ai.models.function import FunctionModel
+async def stream(messages, info):
+    asked = str(messages[-1].parts[-1].content)
+    seen.append(str(messages) + str(info.instructions))
+    yield answers(asked)
+seen = []
+agent.agent.model = FunctionModel(stream_function=stream)
+"""
+
+
+def test_the_evaluation_recipe_plays_its_scenarios_against_the_projects_own_agent(tmp_path):
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent", ["evaluate-agent"])
+    probe = (
+        """
+import asyncio, json, os
+os.environ["RAGBITS_AUTH_DISABLED"] = "1"
+answers = lambda asked: "Warsaw." if "capital" in asked else "The Vistula."
+"""
+        + _ANSWER_LIKE_A_MODEL
+        + """
+import server
+from recipes import evaluate_agent as recipe
+from rb2.evaluations import Conversation, Message
+judge, words = recipe.METRICS
+talk = Conversation("t", "c", (Message("user", "Hi there you"), Message("assistant", "One two"),
+                               Message("assistant", "One two three four")), ())
+out = {"passed": asyncio.run(recipe.play_scenarios(server.app)), "memory": "capital" in seen[-1]}
+answers = lambda asked: "I cannot say."
+out["wrong"] = asyncio.run(recipe.play_scenarios(server.app))
+out["judge"] = [judge.id, judge.judge.describe()["ready"]]
+out["words"] = [asyncio.run(words.measure(talk)), asyncio.run(words.measure(Conversation("t", "c", (), ())))]
+
+# In the server the target runs in the background, on a database of its own.
+from fastapi.testclient import TestClient
+from rb2.simulations import RunRequest, TargetRequest
+answers = lambda asked: "Warsaw."
+recipe._client = None
+with TestClient(server.app.fastapi()) as client:
+    for _ in range(100):  # until the background task has opened it
+        if recipe._client is not None and recipe._client._runtime is not None:
+            break
+        client.portal.call(asyncio.sleep, 0.05)
+    ask = TargetRequest(run_id="r", conversation_id="simulated-1", turn_index=0, message="Hi", history=())
+    out["served"] = client.portal.call(recipe._ask_this_agent, ask).text
+    out["recorded"] = client.get("/api/conversations/replay?conversation_id=simulated-1").status_code
+print(json.dumps(out))
+"""
+    )
+    out = _run(project, probe)
+    assert out["passed"] is True and out["memory"] is True, "one conversation, with the agent's memory"
+    assert out["wrong"] is False
+    assert out["judge"] == ["llm_judge.helpful", False] and out["words"] == [3.0, 0.0]
+    assert out["served"] == "Warsaw." and out["recorded"] == 404, "a rehearsal is no real conversation"
+    result = boot(project, tmp_path, KEEP_EXTENSIONS="analytics,evaluations,feedback,simulations")
+    assert {"analytics", "evaluations", "simulations"} <= set(result["config"]["features"])
+
+
+def test_the_private_recipe_stores_nothing_readable(tmp_path):
+    """Down to the bytes of the database file, and with the console asking as an administrator would."""
+    from cryptography.fernet import Fernet
+
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent", ["private-chats"])
+    probe = (
+        """
+import asyncio, json, os, pathlib
+os.environ["RAGBITS_AUTH_DISABLED"] = "1"
+os.environ["PYDANTIC_AI_MODEL"] = "test"
+answers = lambda asked: "Written to maya@example.com about the zebra."
+"""
+        + _ANSWER_LIKE_A_MODEL.replace("yield answers(asked)", "yield 'Sent to maya@exa'; yield 'mple.com, zebra.'")
+        + """
+import server
+from fastapi.testclient import TestClient
+from recipes import private_chats as recipe
+text = "I am maya@example.com, +48 601 234 567, card 4111 1111 1111 1111. My zebra is ill."
+def talk(built):
+    with TestClient(built) as client:
+        body = {"threadId": "t1", "runId": "r1", "tools": [], "context": [], "state": None, "forwardedProps": {},
+                "messages": [{"id": "m1", "role": "user", "content": text}]}
+        live = client.post("/agui", json=body).text
+        return live, client.get("/api/conversations/replay?conversation_id=t1").text
+live, stored = talk(recipe.build(server.app))
+raw = b"".join(path.read_bytes() for path in pathlib.Path(".ragbits").rglob("*") if path.is_file())
+out = {"finished": "RUN_FINISHED" in live, "live": "maya@exa" in live, "stored": stored,
+       "raw": [word in raw for word in (b"zebra", b"maya")], "size": len(raw),
+       "withheld": server.app.conversations_withheld()}
+print(json.dumps(out))
+"""
+    )
+    out = _run(project, probe, CHATS_KEY=Fernet.generate_key().decode())
+    assert out["finished"] and out["live"], "the person still sees their own words as they stream"
+    assert "zebra" in out["stored"] and "[email]" in out["stored"], "readable by its owner, and masked"
+    assert "[phone]" in out["stored"] and "[card]" in out["stored"]
+    assert not re.search(r"maya@|601 234|4111", out["stored"]), out["stored"]
+    assert out["raw"] == [False, False] and out["size"] > 1000
+    assert out["withheld"]
+
+    refused = """
+import json, os
+os.environ["RAGBITS_AUTH_DISABLED"] = "1"
+import server
+from fastapi.testclient import TestClient
+from recipes import private_chats as recipe
+try:
+    with TestClient(recipe.build(server.app)) as client:
+        print(json.dumps(client.get("/api/conversations/replay?conversation_id=t1").text))
+except (Exception, SystemExit) as error:
+    print(json.dumps(str(error)))
+"""
+    assert "not written with this CHATS_KEY" in _run(project, refused, CHATS_KEY=Fernet.generate_key().decode())
+    assert "CHATS_KEY is not set" in _run(project, refused)
+
+
+@pytest.mark.parametrize("framework", RECIPES["choose-model"]["frameworks"])
+def test_the_model_recipe_answers_each_turn_on_the_chosen_model(framework, tmp_path):
+    project = render("my-agent", framework, tmp_path / "my-agent", ["choose-model"])
+    _edit_server(project, "choose-model", framework)
+    probe = """
+import json, os
+os.environ["RAGBITS_AUTH_DISABLED"] = "1"
+import server
+from fastapi.testclient import TestClient
+from recipes.choose_model import MODELS, Choices, with_choice
+assert set(MODELS) == set(Choices.model_json_schema()["properties"]["model"]["enum"])
+MODELS["Fast"] = "openai:gpt-4.1-nano" if os.path.exists("demo.py") else "gpt-4.1-nano"
+native = server.app.agents()["my-agent"]
+build = server.chosen_agent
+name = lambda agent: getattr(agent.model, "model_name", agent.model)
+with TestClient(server.app.fastapi()) as client:
+    form = client.get("/api/config").json()["features"]["settings"]
+    saved = client.put("/api/settings", json={"values": {"model": "Fast"}}).status_code
+    refused = client.put("/api/settings", json={"values": {"model": "gpt-99"}}).status_code
+print(json.dumps({"names": [name(build({"model": c})) for c in ("Fast", "Standard", "gone")] + [name(build({}))],
+                  "tools": hasattr(build({"model": "Fast"}), "instructions"), "form": "Thorough" in json.dumps(form),
+                  "saved": [saved, refused]}))
+"""
+    out = _run(project, probe, OPENAI_API_KEY="not-a-key")
+    default = MODEL_SETTINGS[framework][1]
+    assert out["names"][0].endswith("gpt-4.1-nano")
+    assert {name.split(":")[-1] for name in out["names"][1:]} == {default.split(":")[-1]}, (
+        "the shared agent is unchanged"
+    )
+    assert out["tools"] and out["form"] and out["saved"][0] == 200 and out["saved"][1] == 422
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
+def test_the_sign_in_recipe_closes_the_chat_and_names_the_admins(framework, tmp_path):
+    project = render("my-agent", framework, tmp_path / "my-agent", ["add-sign-in"])
+    probe = """
+import json
+from types import SimpleNamespace
+import server
+from fastapi.testclient import TestClient
+from recipes.add_sign_in import console_role
+who = lambda email: console_role(SimpleNamespace(email=email))
+with TestClient(server.app.fastapi()) as client:
+    body = {"threadId": "t", "runId": "r", "tools": [], "context": [], "state": None, "forwardedProps": {},
+            "messages": [{"id": "m", "role": "user", "content": "hi"}]}
+    print(json.dumps({"chat": client.post("/agui", json=body).status_code,
+                      "roles": [who("Ada@acme.example"), who("tom@acme.example"), who(None)]}))
+"""
+    out = _run(project, probe, CONSOLE_ADMINS="ada@acme.example, ", RAGBITS_AUTH_DISABLED="")
+    assert out == {"chat": 401, "roles": ["admin", None, None]}
+
+
 @pytest.mark.parametrize("recipe", RECIPES)
 def test_a_recipe_declares_what_it_imports_and_shows_what_it_adds(recipe):
     manifest, files = RECIPES[recipe], _recipe_files(recipe)
     declared = " ".join([*manifest["dependencies"], *manifest["extensions"]]).replace("-", "_").lower()
-    allowed = set(sys.stdlib_module_names) | {"rb2", "config", "dotenv", "pydantic"}
+    # `server` is the project's own, and the server runs on uvicorn.
+    allowed = set(sys.stdlib_module_names) | {"rb2", "config", "dotenv", "pydantic", "server", "uvicorn"}
     for name, path in files.items():
         if name.endswith(".py"):
             unknown = {module for module in _imports(path) if module not in allowed and module not in declared}

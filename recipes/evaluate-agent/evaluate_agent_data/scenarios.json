@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Keeps track of the conversation",
+    "persona": "A busy person who writes short messages and does not repeat themselves.",
+    "tasks": [
+      { "goal": "Ask for the capital of Poland.", "expected": "Warsaw" },
+      { "goal": "Ask which river flows through it, without naming the city.", "expected": "Vistula" }
+    ]
+  }
+]

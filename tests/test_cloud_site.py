@@ -84,7 +84,7 @@ def test_bucket_release_contains_only_public_files(cloud, tmp_path, monkeypatch)
         import shutil
 
         (dest / "bin").mkdir()
-        for name in ("bin/build_website.py", "bin/recipe_files.py", "pyproject.toml"):
+        for name in ("bin/build_website.py", "bin/recipe_files.py", "bin/recipe_pages.py", "pyproject.toml"):
             shutil.copyfile(cloud.REPO / name, dest / name)
         shutil.copytree(cloud.REPO / "website", dest / "website")
         (dest / "private").write_text("build inputs")

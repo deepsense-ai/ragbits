@@ -1,0 +1,23 @@
+id = "search-docs"
+title = "Search your documents"
+goal = "Answer from a folder of Markdown documents searched by meaning, cite the section used, and refuse when nothing is close enough."
+order = 30
+requires = "2.0.0rc3"
+frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
+dependencies = ["httpx>=0.27"]
+extensions = ["vector_store"]
+explain = [
+    "Finds passages by meaning, not by keyword.",
+    "Cites the section, or says nothing is close.",
+    "Needs an OpenAI key for the embeddings.",
+]
+outfit = "reader"
+
+[welcome]
+title = "Ask the documents"
+message = "Ask in your own words. Answers come from the project's documents and name the section they use."
+conversation_starters = [
+    "Can I work from another country for a month?",
+    "Who pays for my home desk?",
+    "What do I do if I lose my laptop?",
+]

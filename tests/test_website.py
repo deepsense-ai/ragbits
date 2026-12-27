@@ -363,12 +363,116 @@ def test_the_recipes_in_this_repository(website, tmp_path):
     assert drawn == {"reader", "support", "slack", "builder"}
     recipe_files.build(website.RECIPES, tmp_path / "all")
     rows = [row.split("|") for row in (tmp_path / "all/recipes.txt").read_text().splitlines()]
-    assert {row[0] for row in rows} == folders and {row[3] for row in rows} <= drawn
+    manifests = {data["id"]: data for data, _ in recipe_files.load(website.RECIPES)}
+    offered = {id for id, data in manifests.items() if data.get("init", True)}
+    assert manifests.keys() == folders and {row[0] for row in rows} == offered
+    assert {data["outfit"] for data in manifests.values()} <= drawn
     if folders:
         # The first release with `ragbits init --recipes` is 2.0.0rc3: nothing may be offered to rc2.
         assert recipe_files.build(website.RECIPES, tmp_path / "rc2", "2.0.0rc2") == []
         assert (tmp_path / "rc2/recipes.txt").read_text() == ""
         assert json.loads((tmp_path / "rc2/index.json").read_text()) == {"format": 1, "recipes": []}
+
+
+def test_each_recipe_is_a_page_for_people_and_a_file_for_agents(website, tmp_path):
+    import recipe_pages
+
+    website.build(tmp_path)
+    recipes = recipe_pages.read(website.RECIPES)
+    nav = json.loads(re.search(r"var RECIPES = (\[.*\]);", (tmp_path / "assets/site.js").read_text())[1])
+    assert nav == [["recipes.html", "Overview"], *([f"recipe-{r.id}.html", r.manifest["title"]] for r in recipes)]
+    overview, listed = (tmp_path / "recipes.html").read_text(), (tmp_path / "recipes.md").read_text()
+    skill = (website.ROOT / "skills/ragbits-agent-setup/SKILL.md").read_text()
+    for recipe in recipes:
+        page = (tmp_path / f"recipe-{recipe.id}.html").read_text()
+        agent = (tmp_path / f"recipe-{recipe.id}.md").read_text()
+        assert f'href="recipe-{recipe.id}.html"' in overview and f"](recipe-{recipe.id}.md)" in listed
+        assert f'<link rel="alternate" type="text/markdown" href="recipe-{recipe.id}.md">' in page
+        assert recipe.manifest["goal"] in skill and f"| `{recipe.id}`" in skill
+        assert re.search(r"stackoverflow\.com/questions/|news\.ycombinator\.com/item", recipe.sections["questions"])
+        for question in recipe.questions:
+            assert question in page.replace("&quot;", '"') and question in agent
+        for name, text in recipe.files.items():
+            assert f'data-file="{name}"' in page and text.rstrip() in agent, "whole files, unchanged"
+        for variable in recipe.manifest.get("env", []):
+            assert recipe_pages.field(variable) in agent
+        for framework in recipe.manifest["frameworks"]:
+            assert recipe_pages.wiring(framework) in agent
+        assert "+recipes.setup(app)" in agent and "file=" not in re.sub(r"data-file=", "", page)
+        assert not re.search(r"\.\./|\{\{|ragbits:(no-)?recipes", agent), "no path or marker of this repository"
+        for target in re.findall(r"\]\(([^)#:\s]+)[^)]*\)", agent):
+            assert (tmp_path / target).is_file() or target.startswith("http"), target
+
+
+GOOD_PAGE = """## Goal {#goal}
+
+x
+
+## Questions this answers {#questions}
+
+### Why?
+
+Because.
+
+## Run it {#run-it}
+
+x
+
+## How it works {#how-it-works}
+
+```python file="help_centre.py"
+```
+
+## Test it {#test-it}
+
+x
+
+## Change it {#change-it}
+
+x
+
+## Limits {#limits}
+
+x
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("## Goal", "---\ntitle: x\n---\n## Goal"),
+        ("## Test it {#test-it}\n\nx\n\n", ""),
+        ("{#limits}", "{#limit}"),
+        ("### Why?", "Why?"),
+        ("```python file", "``` file"),
+        ("help_centre.py", "recipe.toml"),
+        ('.py"\n```', '.py"\npasted\n```'),
+        ("Because.", "[a](../../website/pages/no-such-page.md)"),
+        ("Because.", "[a](../no-such-recipe/page.md)"),
+    ],
+)
+def test_a_recipe_page_that_breaks_the_format_is_refused(website, recipes, tmp_path, old, new):
+    import recipe_pages
+
+    (recipes / "chat-with-pdfs").rename(tmp_path / "a")
+    (recipes / "mcp-tools").rename(tmp_path / "b")
+    page = recipes / "help-centre/page.md"
+    page.write_text(GOOD_PAGE)
+    found = recipe_pages.read(recipes)
+    recipe_pages.human(found[0], found)
+    assert old in GOOD_PAGE
+    page.write_text(GOOD_PAGE.replace(old, new, 1))
+    with pytest.raises(ValueError):
+        found = recipe_pages.read(recipes)
+        recipe_pages.human(found[0], found)
+
+
+def test_a_recipe_that_is_only_a_page_is_not_offered(website, recipes, tmp_path):
+    import recipe_files
+
+    write_recipe(recipes, "add-sign-in", order=9, init=False)
+    assert "add-sign-in" not in recipe_files.build(recipes, tmp_path / "out")
+    assert "add-sign-in" in [data["id"] for data, _ in recipe_files.load(recipes)]
 
 
 @pytest.mark.parametrize(

@@ -5,6 +5,7 @@ A page is one file in `website/pages/`: a front-matter block, then the body.
 - `<name>.md` — Markdown (tables, `{#id}` / `{: .class}` attribute lists, raw HTML wherever Markdown
   has no word for the markup). A fenced block becomes the `<pre data-lang data-file><code>` that
   `assets/site.js` decorates: ```` ```python title="server.py" ````.
+- `recipes/<id>/page.md` becomes `recipe-<id>.html`, and `recipe-<id>.md` for coding agents (`bin/recipe_pages.py`).
 - `<name>.html` — the body as HTML, for a page that is all bespoke markup (the landing page).
 
 Front matter is `key: value` lines between two `---` lines; a key with no value followed by
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import re
 import shutil
 import xml.etree.ElementTree as etree
@@ -32,6 +34,7 @@ from urllib.parse import urlsplit
 
 import markdown
 import recipe_files
+import recipe_pages
 from markdown.extensions import Extension
 from markdown.preprocessors import Preprocessor
 from markdown.treeprocessors import Treeprocessor
@@ -49,6 +52,9 @@ NOT_STATIC = {"pages", "layouts", "README.md"}
 FENCE = re.compile(
     r'^```(?P<lang>[\w+-]*)(?:[ \t]+title="(?P<file>[^"]*)")?[ \t]*\n(?P<code>.*?)^```[ \t]*$', re.M | re.S
 )
+#: Where `website/pages/recipes.md` gets its cards, and `assets/site.js` its sidebar entries.
+CARDS = "<!-- recipes -->"
+NAV_RECIPES = 'var RECIPES = [["recipes.html", "Overview"]];'
 PLACEHOLDER = re.compile(r"\{\{ *(\w+) *\}\}")
 
 SOURCE_LINK = re.compile(
@@ -153,6 +159,10 @@ def fill(template: str, values: dict[str, str], source: Path) -> str:
 
 def build_page(path: Path) -> str:
     meta, body = read_page(path)
+    return render_page(path, meta, body)
+
+
+def render_page(path: Path, meta: dict[str, str | list[str]], body: str) -> str:
     layout = LAYOUTS / f"{meta.pop('layout', 'doc')}.html"
     values = {k: v for k, v in meta.items() if isinstance(v, str)}
     values["content"] = render_markdown(body) if path.suffix == ".md" else body.rstrip("\n")
@@ -160,10 +170,21 @@ def build_page(path: Path) -> str:
     # The two optional lines: a description in the head, the facts under a doc page's lede.
     description = values.pop("description", "")
     values["description"] = f'<meta name="description" content="{html.escape(description)}">\n' if description else ""
+    if alternate := values.pop("alternate", ""):  # the same page for coding agents
+        values["description"] += f'<link rel="alternate" type="text/markdown" href="{alternate}">\n'
     facts = meta.get("meta") or []
     values["meta"] = f'  <div class="meta">{"".join(f"<span>{fact}</span>" for fact in facts)}</div>\n' if facts else ""
     values["head"] = fill((LAYOUTS / "head.html").read_text().rstrip("\n"), values, path)
     return fill(layout.read_text(), values, path)
+
+
+def build_recipes(out: Path, recipes: list[recipe_pages.Recipe]) -> None:
+    """`recipe-<id>.html` and `.md` for each recipe, and the list of them for coding agents."""
+    for recipe in recipes:
+        source = RECIPES / recipe.id / "page.md"
+        (out / f"recipe-{recipe.id}.html").write_text(render_page(source, *recipe_pages.human(recipe, recipes)))
+        (out / f"recipe-{recipe.id}.md").write_text(recipe_pages.agent(recipe, recipes))
+    (out / "recipes.md").write_text(recipe_pages.listing(recipes))
 
 
 def sources() -> list[Path]:
@@ -179,10 +200,11 @@ def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = N
     # Incremental builds may still contain the former standalone installer.
     (out / "install.sh").unlink(missing_ok=True)
     pages = sources()
-    names = [page.stem for page in pages]
+    recipes = recipe_pages.read(RECIPES) if RECIPES.is_dir() else []
+    names = [page.stem for page in pages] + [f"recipe-{recipe.id}" for recipe in recipes]
     if len(set(names)) != len(names):
         raise SystemExit(f"two pages share a name: {sorted(n for n in set(names) if names.count(n) > 1)}")
-    for stale in out.glob("*.html"):
+    for stale in [*out.glob("*.html"), *out.glob("recipe-*.md")]:
         if stale.stem not in names:
             stale.unlink()
 
@@ -192,8 +214,9 @@ def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = N
         return f"{match[1]}{kind}/{source_ref}/{match[3]}"
 
     for page in pages:
-        rendered = SOURCE_LINK.sub(source_link, build_page(page))
+        rendered = SOURCE_LINK.sub(source_link, build_page(page)).replace(CARDS, recipe_pages.cards(recipes))
         (out / f"{page.stem}.html").write_text(rendered)
+    build_recipes(out, recipes)
     for skill in (ROOT / "skills").glob("ragbits-*/**/*.md"):
         target = out / skill.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -215,16 +238,19 @@ def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = N
             shutil.copytree(entry, out / entry.name, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".DS_Store"))
         else:
             shutil.copy2(entry, out / entry.name)
+    script = out / "assets/site.js"
+    entries = [["recipes.html", "Overview"], *([f"recipe-{r.id}.html", r.manifest["title"]] for r in recipes)]
+    code = script.read_text().replace(NAV_RECIPES, f"var RECIPES = {json.dumps(entries)};")
     if source_ref != "main":
         # The skill viewer constructs its fallback GitHub link in JavaScript.
-        script = out / "assets/site.js"
-        script.write_text(script.read_text().replace('REPO + "/blob/main/"', f'REPO + "/blob/{source_ref}/"'))
-    return len(pages)
+        code = code.replace('REPO + "/blob/main/"', f'REPO + "/blob/{source_ref}/"')
+    script.write_text(code)
+    return len(names)
 
 
 def newest_source() -> float:
     """The latest modification time of what a build reads, to tell whether it is stale."""
-    files = [*WEBSITE.rglob("*"), *RECIPES.rglob("*")]
+    files = [*WEBSITE.rglob("*"), *RECIPES.rglob("*"), *recipe_pages.TEMPLATES.rglob("*")]
     return max(path.stat().st_mtime for path in files if path.is_file())
 
 

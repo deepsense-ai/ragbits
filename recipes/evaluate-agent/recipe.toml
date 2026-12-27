@@ -1,0 +1,22 @@
+id = "evaluate-agent"
+title = "Evaluate your agent"
+goal = "Rehearse with simulated users, collect feedback, score real conversations, and see all of it on one page."
+order = 70
+requires = "2.0.0rc3"
+frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
+dependencies = ["pydantic-ai-slim[openai]>=2.1.0,<3"]
+extensions = ["analytics", "evaluations", "feedback", "simulations"]
+explain = [
+    "Simulated users test it before release.",
+    "Ratings and an LLM judge score real chats.",
+    "Needs an OpenAI key for the judge.",
+]
+outfit = "builder"
+
+[welcome]
+title = "Test me, then rate me"
+message = "Have a real conversation and rate the answers. The console's Insights pages show the scores next to the simulated runs."
+conversation_starters = [
+    "What should I check before I sign a lease?",
+    "Plan a week of dinners for two.",
+]

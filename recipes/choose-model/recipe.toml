@@ -1,0 +1,19 @@
+id = "choose-model"
+title = "Offer several models"
+goal = "Let each person pick the model that answers them, from a short list you control."
+order = 90
+requires = "2.0.0rc3"
+init = false
+frameworks = ["pydantic_ai", "openai_agents"]
+dependencies = []
+extensions = ["settings"]
+explain = [
+    "Adds a model picker to Settings.",
+    "Each person's choice is remembered.",
+]
+outfit = "builder"
+
+[welcome]
+title = "Pick your model"
+message = "Open Settings in the workspace menu to choose which model answers you."
+conversation_starters = ["Explain how a heat pump works."]

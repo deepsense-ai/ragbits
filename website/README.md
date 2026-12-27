@@ -32,6 +32,8 @@ The table names each page by the URL it is served at; its source is `pages/<name
 | `subagents.html` | Delegating part of a turn to another agent |
 | `conversation-record.html` | Turn lifecycle, failure and cancellation, limits, `RUN_ERROR` codes |
 | `context-limits.html` | Compaction and what each SDK does at the context window |
+| `recipes.html` | The list of recipes. The build adds a card for each |
+| `recipe-<id>.html` | One page per recipe, built from [`../recipes/<id>/`](../recipes/README.md) and not from `pages/`. `recipe-<id>.md` is the version for coding agents |
 | `channels.html` | The channels overview: web chat, embedding, Slack, writing a channel |
 | `channel-slack.html`, `channel-mcp.html`, `channel-desktop.html` | One page per non-web channel |
 | `embed.html` | Hosting the chat in a React product: install, every prop, cross-origin rules |

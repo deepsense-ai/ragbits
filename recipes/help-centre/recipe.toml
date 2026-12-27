@@ -1,5 +1,5 @@
 id = "help-centre"
-title = "Help centre"
+title = "Answer from your FAQ"
 goal = "Answer customer questions from your own FAQ, name the entry used, and say when it has no answer."
 order = 20
 requires = "2.0.0rc3"

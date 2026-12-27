@@ -16,6 +16,27 @@ cd helpdesk                              # .env is there already: put the model 
 ragbits up                               # chat at /, console at /admin/
 ```
 
+### Recipes
+
+Before writing one of these yourself, use its recipe. In a new project, pass the ids to `--recipes a,b`. In an existing
+project, or for one marked "page only", read `https://ragbits.dev/recipe-<id>.md`: it has the files, every edit and how to
+test it. If the project already has `recipes/<module>.py`, edit that file and do not replace it.
+
+| Recipe | What it gives |
+| --- | --- |
+| `chat-with-pdfs` | Attach PDFs to a message, then ask about them for the rest of the conversation. |
+| `help-centre` | Answer customer questions from your own FAQ, name the entry used, and say when it has no answer. |
+| `search-docs` | Answer from a folder of Markdown documents searched by meaning, cite the section used, and refuse when nothing is close enough. |
+| `connect-mcp-server` | Let the agent use the tools of a remote MCP server, limited to the ones you allow. |
+| `remember-people` | Keep what a person asks the agent to remember, encrypted, and use it in all their later conversations. |
+| `track-answer-cost` | See what every answer costs in tokens and dollars, and get a warning when one is too expensive. |
+| `evaluate-agent` | Rehearse with simulated users, collect feedback, score real conversations, and see all of it on one page. |
+| `private-chats` | Keep people's messages from the console's operators, encrypt them in the database, and mask personal data. |
+| `choose-model` (page only) | Let each person pick the model that answers them, from a short list you control. |
+| `add-sign-in` (page only) | Make people sign in before they chat, with a password or their Google account, and choose who runs the console. |
+
+### The project
+
 What `ragbits init` leaves, and where a change goes:
 
 | File | Holds |

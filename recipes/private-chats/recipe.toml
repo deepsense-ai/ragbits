@@ -1,0 +1,28 @@
+id = "private-chats"
+title = "Keep chats private"
+goal = "Keep people's messages from the console's operators, encrypt them in the database, and mask personal data."
+order = 80
+requires = "2.0.0rc3"
+frameworks = ["pydantic_ai", "openai_agents", "claude_agent"]
+dependencies = ["cryptography>=42"]
+extensions = []
+explain = [
+    "Hides conversations from the console.",
+    "Can encrypt them and mask personal data.",
+    "Encryption takes a key and one more edit.",
+]
+outfit = "support"
+
+[welcome]
+title = "Your chat stays yours"
+message = "The people who run this assistant see how it is used, and not what you write."
+conversation_starters = [
+    "Help me word a difficult message to my manager.",
+    "What should I ask my doctor?",
+]
+
+[[env]]
+name = "CHATS_KEY"
+description = "The Fernet key serve() in recipes/private_chats.py encrypts the database with. Losing it loses every chat."
+required = false
+secret = true

@@ -4,6 +4,20 @@ An assistant that answers customer questions from an FAQ file. It names the entr
 
 This suits a few dozen entries in one file. It is not a search engine over a large knowledge base.
 
+## Questions this answers {#questions}
+
+### How do I make a chatbot answer from our FAQ?
+
+Give the agent one tool that searches the FAQ, and tell it to answer only from what the tool returns. A few dozen entries need no embeddings.
+
+Related: [How can I ensure LLM-generated answers are strictly grounded in RAG source documents?](https://stackoverflow.com/questions/80024495) (Stack Overflow).
+
+### How do I stop a chatbot from making up answers?
+
+Let the search come back empty, and tell the model what to say then. Naming the entry in each answer lets the reader check it.
+
+Related: [Ask HN: How are you preventing LLM hallucinations in production systems?](https://news.ycombinator.com/item?id=46610280) (Hacker News).
+
 ## Run it {#run-it}
 
 ```bash
@@ -35,10 +49,22 @@ It searches this sample FAQ. Each `##` heading is one entry.
 ```markdown file="help_centre_data/faq.md"
 ```
 
+| Part | Connects to |
+| --- | --- |
+| `TOOLS` | Given to the agent by `recipes.tools()`. |
+| `INSTRUCTIONS` | Added to the agent's own by `recipes.instructions()`. They say when to call the tool. |
+| `help_centre_data/faq.md` | Read by the tool. |
+
 1. `agent.py` gives the agent the tool and adds the instructions to its own (`server.py` with the Claude Agent SDK).
 2. For a question about the shop, the model calls `search_help_centre` with the main words.
 3. The tool returns up to three entries that share the most words with the query. The model answers from them and names the title.
 4. When nothing matches, the tool says so and lists the titles, so the model can search again or say that the help centre does not cover it.
+
+## Test it {#test-it}
+
+1. Ask "How long do I have to return something?". The tool call shows the entry, and the answer names it.
+2. Ask "Do you have a shop in Oslo?". The assistant says that the help centre does not cover it.
+3. Change a number in `recipes/help_centre_data/faq.md`, restart and ask again. The answer has the new number.
 
 ## Change it {#change-it}
 
@@ -49,7 +75,7 @@ It searches this sample FAQ. Each `##` heading is one entry.
 
 ## Limits {#limits}
 
-- **The search matches words, not meaning.** "Send it back" does not find "Returns" unless the model rewrites the query. For a large or varied collection, use a [vector store](../../website/pages/ext-vector-store.md).
+- **The search matches words, not meaning.** "Send it back" does not find "Returns" unless the model rewrites the query. For a large or varied collection, use [Search your documents](../search-docs/page.md).
 - **The model can still get it wrong.** The instructions ask it to answer only from the entries. Nothing in the code enforces that, so test it with your own questions.
 - **Every user sees the same entries.** Do not put anything private in the file.
 - **It cannot look up an order or an account.** That needs a [tool of your own](../../website/pages/agents.md) that checks who is asking.

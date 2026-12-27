@@ -52,6 +52,7 @@ KEYS = {
     "outfit": (str, "[a-z][a-z0-9-]*"),
     "welcome": (dict, None),
     "env": (list, None),
+    "init": (bool, None),
 }
 WELCOME = {"title": (str, LINE), "message": (str, LINE), "conversation_starters": (list, LINE)}
 ENV = {
@@ -90,7 +91,7 @@ def check_table(data: dict, keys: dict, optional: set[str]) -> None:
 
 
 def check_manifest(data: dict, folder: str) -> None:
-    check_table(data, KEYS, {"env"})
+    check_table(data, KEYS, {"env", "init"})
     check_table(data["welcome"], WELCOME, set())
     for variable in data.get("env", []):
         if type(variable) is not dict:
@@ -177,8 +178,11 @@ def load(recipes: Path) -> list[tuple[dict, dict[str, str]]]:
 
 
 def build(recipes: Path, out: Path, release: str | None = None) -> list[str]:
-    """Write the files to a new directory; returns the ids on offer."""
-    offered = load(recipes)
+    """Write the files to a new directory; returns the ids on offer.
+
+    A recipe with `init = false` needs edits that `ragbits init` cannot make, so it is only a page.
+    """
+    offered = [recipe for recipe in load(recipes) if recipe[0].get("init", True)]
     if release is not None:
         offered = [r for r in offered if version_key(r[0]["requires"]) <= version_key(release)]
     out.mkdir(parents=True)

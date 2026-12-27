@@ -122,7 +122,8 @@ impl Catalog {
         let mut found = Vec::new();
         for entry in fs::read_dir(directory).with_context(wrap)? {
             let folder = entry?.path();
-            if folder.join("recipe.toml").is_file() {
+            let manifest = folder.join("recipe.toml");
+            if manifest.is_file() && !only_a_page(&manifest).with_context(wrap)? {
                 found.push(read_folder(&folder).with_context(wrap)?);
             }
         }
@@ -313,6 +314,13 @@ fn parse_format(body: &[u8]) -> Result<serde_json::Value> {
 /// An error may quote the document, and ends up in a terminal.
 fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T> {
     serde_json::from_value(value).map_err(|error| anyhow!(printable(&error.to_string())))
+}
+
+/// `init = false`: the recipe needs edits that `init` does not make, so it is only a page. The site
+/// leaves these out of what it publishes.
+fn only_a_page(manifest: &Path) -> Result<bool> {
+    let manifest: toml::Table = toml::from_str(&fs::read_to_string(manifest)?)?;
+    Ok(manifest.get("init").and_then(toml::Value::as_bool) == Some(false))
 }
 
 /// A recipe's folder in a checkout, without what running or editing it there leaves behind.

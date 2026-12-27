@@ -185,6 +185,8 @@
     EXT_ITEMS.push([null, g[0]]);
     g[1].forEach(function (id) { EXT_ITEMS.push([extPage(id), id]); });
   });
+  /* the build adds each recipe, from its manifest */
+  var RECIPES = [["recipes.html", "Overview"]];
   var NAV = [
     { title: "Get started", items: [
       ["docs.html", "Overview"],
@@ -202,6 +204,7 @@
       ["annotation-dimensions.html", "Annotation dimensions"],
       ["analytics-datasets.html", "Analytics datasets"]
     ] },
+    { title: "Recipes", items: RECIPES },
     { title: "Channels", items: [
       ["channels.html", "Overview"],
       ["channel-slack.html", "Slack"],
