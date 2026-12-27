@@ -1,0 +1,78 @@
+"""The offline demo: what answers while PYDANTIC_AI_MODEL=test, before there is an API key.
+
+The replies are scripted here and no model is called. They show what the chat does with a streamed
+answer and a tool call. Nothing in this file runs with a real model: once you have one, delete it
+together with the lines in agent.py that name it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import AsyncIterator
+
+from pydantic_ai import Agent
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    RetryPromptPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+
+ABOUT = (
+    "**Demo reply.** No model is connected: this text is scripted in `demo.py`, not an answer to your "
+    "question.\n\n"
+    "- To see a tool call, ask: Where is order A-1042?\n"
+    "- To get real answers, set `OPENAI_API_KEY` in `.env`, remove the `PYDANTIC_AI_MODEL=test` line "
+    "and restart."
+)
+
+
+def sample_order_status(order_id: str) -> str:
+    """Look up a made-up order by its id (like A-1042)."""
+    return {"A-1042": "shipped, arriving tomorrow"}.get(order_id, "no such order")
+
+
+def play(agent: Agent) -> None:
+    """Answer with the script below instead of a model."""
+    agent.tool_plain(sample_order_status)
+    agent.model = FunctionModel(answer, stream_function=stream, model_name="test")
+
+
+def next_step(messages: list[ModelMessage], info: AgentInfo) -> ToolCallPart | TextPart:
+    parts = messages[-1].parts
+    for part in parts:
+        if isinstance(part, ToolReturnPart):
+            return TextPart(f"**Demo reply.** The `{part.tool_name}` tool answered: {part.content}.")
+        if isinstance(part, RetryPromptPart):
+            return TextPart(f"**Demo reply.** The `{part.tool_name}` tool failed: {part.content}")
+
+    # Sent with an attachment, the question is a list of texts and files.
+    prompts = [part.content for part in parts if isinstance(part, UserPromptPart)]
+    texts = [text for prompt in prompts for text in ([prompt] if isinstance(prompt, str) else prompt)]
+    order = re.search(r"\b[A-Z]-\d{3,}\b", " ".join(text for text in texts if isinstance(text, str)))
+    if order is None:
+        return TextPart(ABOUT)
+    # An order tool of your own in agent.py is called in place of the sample one.
+    tools = {tool.name: tool.parameters_json_schema.get("required", []) for tool in info.function_tools}
+    yours = [name for name, needs in tools.items() if "order" in name and len(needs) == 1]
+    name = next((name for name in yours if name != "sample_order_status"), "sample_order_status")
+    return ToolCallPart(name, {tools[name][0]: order[0]})
+
+
+def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    return ModelResponse([next_step(messages, info)])
+
+
+async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+    step = next_step(messages, info)
+    if isinstance(step, ToolCallPart):
+        yield {0: DeltaToolCall(step.tool_name, step.args_as_json_str(), tool_call_id=step.tool_call_id)}
+        return
+    for word in re.findall(r"\S+\s*", step.content):
+        yield word
+        await asyncio.sleep(0.02)

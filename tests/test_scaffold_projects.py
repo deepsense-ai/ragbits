@@ -114,13 +114,14 @@ with TestClient(built) as client:
         if path.startswith("CONSOLE "):
             response = client.get(path.removeprefix("CONSOLE "), headers=json.loads(os.environ["PROBE_HEADERS"]))
             out[path] = [response.status_code, response.json()]
-        elif path == "TURN":
+        elif path.startswith("TURN"):
+            text = path.removeprefix("TURN").strip() or "hello"
             body = {
-                "threadId": "t1", "runId": "r1", "tools": [], "context": [], "state": None,
-                "messages": [{"id": "u1", "role": "user", "content": "hello"}], "forwardedProps": {},
+                "threadId": text, "runId": text, "tools": [], "context": [], "state": None,
+                "messages": [{"id": text, "role": "user", "content": text}], "forwardedProps": {},
             }
             response = client.post("/agui", json=body)
-            out["turn"] = [response.status_code, response.text]
+            out["turn"] = out[path] = [response.status_code, response.text]
         else:
             response = client.get(path)
             out[path] = [response.status_code, response.headers.get("content-type", "")]
@@ -153,6 +154,21 @@ def boot(project: Path, tmp_path: Path, *probes: str, **env: str) -> dict:
     return json.loads(line.removeprefix("RESULT "))
 
 
+def reply(turn: list) -> tuple[str, list[dict]]:
+    """A finished turn's text, and its tool calls as the chat shows them on their cards."""
+    status, stream = turn
+    assert status == 200
+    events = [json.loads(line.removeprefix("data:")) for line in stream.splitlines() if line.startswith("data:")]
+    assert events[-1]["type"] == "RUN_FINISHED", events[-1]
+    calls = {e["toolCallId"]: {"name": e["toolCallName"], "args": ""} for e in events if e["type"] == "TOOL_CALL_START"}
+    for event in events:
+        if event["type"] == "TOOL_CALL_ARGS":
+            calls[event["toolCallId"]]["args"] += event["delta"]
+        elif event["type"] == "TOOL_CALL_RESULT":
+            calls[event["toolCallId"]]["result"] = event["content"]
+    return "".join(e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"), list(calls.values())
+
+
 def top_level_imports(project: Path) -> set[str]:
     names: set[str] = set()
     for source in project.glob("*.py"):
@@ -183,6 +199,7 @@ def test_a_scaffolded_project_names_only_ragbits_its_adapter_and_its_sdk(framewo
         SDK_MODULE[framework],
         "agent",  # the project's own modules
         "config",
+        "demo",
         "extensions",
         "dotenv",  # python-dotenv, pydantic and uvicorn are `rb2` dependencies
         "pydantic",
@@ -276,6 +293,37 @@ def test_the_model_is_chosen_in_the_environment(tmp_path, name):
     status, stream = result["turn"]
     assert status == 200
     assert "RUN_FINISHED" in stream and "RUN_ERROR" not in stream
+
+
+def test_the_offline_demo_says_what_it_is_and_shows_a_tool_call(tmp_path):
+    """The first reply of a newcomer with no API key: readable, labelled a demo, streamed in pieces, and
+    with a tool card when asked about an order."""
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent")
+    order, unknown = "TURN Where is order A-1042?", "TURN Where is order B-7000?"
+
+    result = boot(project, tmp_path, "TURN", order, unknown, PYDANTIC_AI_MODEL="test")
+
+    text, calls = reply(result["TURN"])
+    assert "Demo reply" in text and "No model is connected" in text and "OPENAI_API_KEY" in text
+    assert calls == []
+    assert result["TURN"][1].count("TEXT_MESSAGE_CONTENT") > 10, "streamed, not sent whole"
+
+    text, calls = reply(result[order])
+    assert [(c["name"], json.loads(c["args"])) for c in calls] == [("sample_order_status", {"order_id": "A-1042"})]
+    assert "Demo reply" in text and calls[0]["result"] in text and "shipped" in text
+
+    text, calls = reply(result[unknown])
+    assert len(calls) == 1 and "no such order" in text
+
+
+def test_the_demo_stays_out_of_an_agent_with_a_real_model(tmp_path):
+    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent")
+    probe = "import agent; print(agent.agent.model, list(agent.agent._function_toolset.tools))"
+    clean = {k: v for k, v in os.environ.items() if k != "PYDANTIC_AI_MODEL"}
+    done = subprocess.run(
+        [sys.executable, "-c", probe], cwd=project, env=clean, capture_output=True, text=True, timeout=60
+    )
+    assert done.stdout.strip() == "openai:gpt-4o-mini []", done.stderr[-2000:]
 
 
 def test_the_branded_example_differs_from_the_scaffold_only_in_configuration(tmp_path):

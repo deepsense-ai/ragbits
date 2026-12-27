@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_scaffold_projects import REPO_ROOT, boot, render
+from tests.test_scaffold_projects import REPO_ROOT, boot, render, reply
 
 
 def _replace_statement(path: Path, prefix: str, replacement: str) -> None:
@@ -53,14 +53,16 @@ def test_first_agent_tutorial_runs_offline_with_custom_branding(tmp_path: Path, 
     (project / "brand/logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
     _replace_statement(project / "server.py", "app.add_channel(", example("server.py", "app.add_channel("))
 
-    result = boot(project, tmp_path, "/brand/logo.svg", "TURN")
+    result = boot(project, tmp_path, "/brand/logo.svg", "TURN Where is order A-1042?")
     assert result["index"] == result["/brand/logo.svg"][0] == 200
     ui = result["config"]["ui"]
     assert ui["welcome"]["title"] == "How can we help?"
     assert ui["conversation_starters"][0] == "Where is order A-1042?"
     assert ui["logo_url"] == "brand/logo.svg"
-    status, stream = result["turn"]
-    assert status == 200 and "RUN_FINISHED" in stream and "RUN_ERROR" not in stream
+    # The offline demo calls the tool the reader has just written, not the sample one it came with.
+    text, calls = reply(result["turn"])
+    assert [call["name"] for call in calls] == ["order_status"]
+    assert "arriving" in calls[0]["result"] and calls[0]["result"] in text
 
 
 @pytest.mark.parametrize("variant", ["direct", "function", "tools"])

@@ -158,6 +158,10 @@ fn templates(framework: &str) -> Result<Vec<Template>> {
                 relative_path: "agent.py",
                 content: include_str!("../assets/templates/pydantic_ai/agent.py.tmpl"),
             },
+            Template {
+                relative_path: "demo.py",
+                content: include_str!("../assets/templates/pydantic_ai/demo.py.tmpl"),
+            },
         ],
         "openai_agents" => &[
             Template {
