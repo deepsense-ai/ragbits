@@ -19,6 +19,7 @@ cd helpdesk</code></pre>
 <tbody>
 <tr><td><code>server.py</code></td><td>A runnable <code>rb2.create_app()</code> server with the web channel added.</td></tr>
 <tr><td><code>agent.py</code></td><td>The agent itself, plain SDK code with no serving concerns.</td></tr>
+<tr><td><code>demo.py</code></td><td>The scripted replies you get without an API key. Delete it, and the lines in <code>agent.py</code> that name it, once you have a model.</td></tr>
 <tr><td><code>config.py</code></td><td>Every value the project reads, in one <code>rb2.AppConfig</code> class, each with its default: the model, the welcome copy, the limits.</td></tr>
 <tr><td><code>extensions/</code></td><td>One file per configured extension. <code>server.py</code> loads every module in it.</td></tr>
 <tr><td><code>pyproject.toml</code></td><td>Depends on <code>rb2</code> and <code>rb2-adapters-pydantic</code>.</td></tr>
@@ -33,7 +34,7 @@ cd helpdesk</code></pre>
 <p><code>ragbits init</code> creates <code>.env</code> from <code>.env.example</code> and preserves an existing <code>.env</code>. Edit the generated <code>.env</code> directly. Choose one option before starting the server.</p>
 <p><b>Try the chat without a key.</b> Append this line to <code>.env</code> from the project directory.</p>
 <pre data-lang="bash"><code>echo PYDANTIC_AI_MODEL=test &gt;&gt; .env</code></pre>
-<p>The test model returns synthetic replies without calling a provider. You can check streaming and conversation history. To try the instructions and order lookup below with natural language, switch to a provider model.</p>
+<p>The replies are scripted in <code>demo.py</code>, say that they are a demo, and call no provider. They stream like real ones, and "Where is order A-1042?" shows a tool call. They do not follow the agent's instructions, so switch to a provider model for real answers.</p>
 <p><b>Use OpenAI.</b> Leave <code>PYDANTIC_AI_MODEL</code> commented out or remove the test override. Set <code>OPENAI_API_KEY</code> in <code>.env</code> to your own key and restart if already running. The default comes from this field in <code>Config</code>.</p>
 <pre data-lang="python" data-file="config.py"><code>    model: Annotated[str, rb2.Env("PYDANTIC_AI_MODEL")] = "openai:gpt-4o-mini"</code></pre>
 <p>The server can start without a key because Pydantic AI checks credentials on the first turn. Keep secrets out of version control. The generated <code>RAGBITS_AUTH_DISABLED=1</code> gives local requests a shared development identity. Remove it before exposing the app to others.</p>
@@ -50,7 +51,7 @@ cd helpdesk</code></pre>
 <h2>Run it</h2>
 <pre data-lang="bash"><code>ragbits up</code></pre>
 <p>The launcher loads <code>.env</code>, runs <code>uv run server.py</code> and prints the chat URL, the console URL at <code>/admin/</code> and the log path.</p>
-<p>On first start, follow the one-time <b>Create the application owner</b> link in the terminal within 30 minutes. Create your account and use it to sign in to the console. Open the chat at <code>http://localhost:8000/</code> and send a message. The conversation appears in the sidebar; reload the page and it replays exactly.</p>
+<p>On first start, follow the one-time link on the <b>owner</b> line within 30 minutes. Create your account and use it to sign in to the console. Open the chat at <code>http://localhost:8000/</code> and send a message. The conversation appears in the sidebar; reload the page and it replays exactly.</p>
 <p>Prefer no launcher? <code>uv run server.py</code> starts the Python server on port 8100 (<code>AGUI_PORT</code>) without the console. For the chat, set <code>RAGBITS_FRONTEND_DIST</code> to the built UI directory. Otherwise the server runs headless. The AG-UI endpoint is <code>POST /agui</code>. <a href="operate.html">Run a project</a> covers what the launcher does, and running it in the background.</p>
 </li>
 
@@ -70,7 +71,7 @@ cd helpdesk</code></pre>
 <pre data-lang="python" data-file="agent.py"><code>@agent.instructions
 def house_style() -> str:
     return config.house_style</code></pre>
-<p>Open <b>App config</b> in the console, set the house style to "Answer in one sentence." and send another message. The next turn receives the instruction without a restart. The offline test model does not interpret it. A value handed to something built once at boot, such as the welcome copy, keeps what it was given until a restart, so the template does not mark those editable. <a href="app-hooks.html">App hooks</a> has the full rules.</p>
+<p>Open <b>App config</b> in the console, set the house style to "Answer in one sentence." and send another message. The next turn receives the instruction without a restart. The offline demo ignores it. A value handed to something built once at boot, such as the welcome copy, keeps what it was given until a restart, so the template does not mark those editable. <a href="app-hooks.html">App hooks</a> has the full rules.</p>
 </li>
 
 <li class="step">
@@ -84,7 +85,7 @@ def order_status(order_id: str) -> str:
     """Look up an order by its id (like A-1042) and return its delivery status."""
     orders = {"A-1042": f"shipped, arriving {date.today().isoformat()}"}
     return orders.get(order_id, "no such order")</code></pre>
-<p>Stop the foreground launcher with Ctrl+C, restart with <code>ragbits up</code> and ask "Where is order A-1042?". When the model calls the tool, the chat shows a card with the call. The offline test model generates its own arguments, so use the OpenAI option to look up this specific order.</p>
+<p>Stop the foreground launcher with Ctrl+C, restart with <code>ragbits up</code> and ask "Where is order A-1042?". When the model calls the tool, the chat shows a card with the call. The offline demo calls your tool too, in place of the sample one it came with.</p>
 </li>
 
 <li class="step">

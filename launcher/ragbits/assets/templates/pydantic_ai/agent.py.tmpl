@@ -4,6 +4,7 @@ config.py."""
 
 from __future__ import annotations
 
+import demo
 from config import config
 from pydantic_ai import Agent
 
@@ -27,6 +28,10 @@ agent = Agent(
     # chat UI come up before a key is in .env, and the first answer names what is missing.
     defer_model_check=True,
 )
+
+
+if config.model == "test":
+    demo.play(agent)  # no API key yet: scripted replies from demo.py
 
 
 @agent.instructions
