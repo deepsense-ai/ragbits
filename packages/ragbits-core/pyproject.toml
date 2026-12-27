@@ -107,7 +107,7 @@ google_drive = [
 ]
 
 weaviate = [
-    "weaviate-client>=4.15.4,<5.0.0",
+    "weaviate-client>=4.16.10,<5.0.0",
 ]
 
 [build-system]

@@ -5,6 +5,7 @@
 - Allow litellm releases above 1.82.6, except the compromised 1.82.7 and 1.82.8, so that installations can get the fixes for CVE-2026-37004 and CVE-2026-49468
 - Allow sentence-transformers 5.x in the `local` extra, so that installations can get the fix for CVE-2026-68770
 - Allow logfire 4.x in the `logfire` extra. logfire 3.x could not be installed together with the unstructured versions that fix CVE-2026-71428.
+- Require weaviate-client 4.16.10 or newer in the `weaviate` extra. Older versions can be installed together with protobuf 7, which makes filters on boolean metadata fail.
 - Fixed `LiteLLM` failing with recent litellm versions when the provider reports no token usage
 - Raise an error for non-positive batch sizes. A zero batch size previously skipped every input item.
 - Added support for pydantic models in `convert_function_to_function_schema`
