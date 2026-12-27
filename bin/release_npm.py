@@ -54,7 +54,7 @@ def check_package(path: Path, name: str, version: str, scan: Path) -> None:
             file = Path(member.name)
             if not member.isfile() or file in seen or ".." in file.parts or file.as_posix() != member.name:
                 raise ValueError(f"{path}: unsafe or duplicate entry {member.name}")
-            if member.name != "package/package.json" and not (
+            if member.name not in ("package/package.json", "package/README.md") and not (
                 file.parts[:2] == ("package", "dist") and member.name.endswith((".js", ".js.map", ".d.ts", ".css"))
             ):
                 raise ValueError(f"{path}: unexpected file {member.name}")
@@ -67,6 +67,10 @@ def check_package(path: Path, name: str, version: str, scan: Path) -> None:
     for required in ("package/package.json", "package/dist/index.js", "package/dist/index.d.ts"):
         if Path(required) not in seen:
             raise ValueError(f"{path}: missing {required}")
+    # npm shows this file as the package page, and a published version cannot be corrected.
+    readme = scan / "package/README.md.txt"
+    if not readme.is_file() or not readme.read_text().strip():
+        raise ValueError(f"{path}: missing or empty README.md")
     pkg = json.loads((scan / "package/package.json.txt").read_bytes())
     if pkg["name"] != f"@ragbits/{name}" or pkg["version"] != version:
         raise ValueError(f"{path}: unexpected name or version")

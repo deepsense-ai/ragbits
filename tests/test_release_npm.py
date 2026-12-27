@@ -29,7 +29,7 @@ def test_release_versions(release):
             release.release_version(version, "")
 
 
-def pack(directory, *, extra=None, **overrides):
+def pack(directory, *, extra=None, readme="# @ragbits/agui", **overrides):
     manifest = {
         "name": "@ragbits/agui",
         "version": "2.0.0-rc.1",
@@ -38,6 +38,8 @@ def pack(directory, *, extra=None, **overrides):
         **overrides,
     }
     files = {"package/package.json": json.dumps(manifest), "package/dist/index.js": "", "package/dist/index.d.ts": ""}
+    if readme is not None:
+        files["package/README.md"] = readme
     if extra:
         files[extra] = "unexpected"
     path = directory / "ragbits-agui-2.0.0-rc.1.tgz"
@@ -73,6 +75,10 @@ def test_complete_package_set(release, tmp_path):
         {"publishConfig": {"access": "public", "registry": "https://example.org"}},
         {"peerDependencies": {"@ragbits/agui": "workspace:*"}},
         {"extra": "package/.npmrc"},
+        {"extra": "package/NOTES.md"},
+        {"extra": "package/dist/README.md"},
+        {"readme": None},
+        {"readme": "\n"},
         {"extra": "package/dist/../../escape.js"},
     ],
 )
@@ -82,3 +88,16 @@ def test_reject_unsafe_tarball(release, tmp_path, change):
     pack(directory, **change)
     with pytest.raises(ValueError):
         release.check(directory, tmp_path / "scan", "2.0.0-rc.1")
+
+
+def test_every_npm_package_has_a_readme():
+    root = Path(__file__).resolve().parents[1]
+    manifests = [
+        *root.glob("channels/web/packages/*/package.json"),
+        *root.glob("extensions/*/src/rb2/*/ui/package.json"),
+    ]
+    assert manifests
+    for manifest in manifests:
+        name = json.loads(manifest.read_text())["name"]
+        readme = manifest.with_name("README.md")
+        assert readme.is_file() and readme.read_text().startswith(f"# {name}\n"), name
