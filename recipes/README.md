@@ -35,7 +35,7 @@ An unknown key, a missing required key or a wrong type is an error for every con
 | `title` | string | yes | The name in lists and the page's `<h1>`. At most 22 characters, the installer's column. |
 | `goal` | string | yes | One sentence: what the reader ends up with. The page's lede and description. |
 | `order` | integer | yes | Position in lists, unique. Leave gaps of 10. |
-| `requires` | string | yes | The oldest Ragbits version it works with, such as `2.0.0rc3`: a release, not a range. Raise it when the recipe uses something newer. |
+| `requires` | string | yes | The oldest Ragbits version it works with, such as `2.0.0rc3`: a release, not a range. Never below `2.0.0rc3`, the first release whose `ragbits init` takes `--recipes`. Raise it when the recipe uses something newer. |
 | `frameworks` | list of strings | yes | The frameworks it works with, from the ones `init` offers. Always includes `pydantic_ai`, whose test model runs it offline. |
 | `dependencies` | list of strings | yes, may be `[]` | Extra requirements for `pyproject.toml`, such as `rb2-slack`. |
 | `extensions` | list of strings | yes, may be `[]` | Every extension id the recipe needs. Each adds `rb2-<id>`, with `_` written as `-`, and the file `init` has for it, if any. |
@@ -170,7 +170,7 @@ refuse, such as a new manifest key, is published under `v2`, and `v1` stays for 
 
 ```json
 {"format": 1, "recipes": [{"id": "help-centre", "title": "...", "goal": "...", "order": 20,
-  "frameworks": ["pydantic_ai"], "explain": ["..."], "outfit": "support", "requires": "2.0.0rc2",
+  "frameworks": ["pydantic_ai"], "explain": ["..."], "outfit": "support", "requires": "2.0.0rc3",
   "file": "help-centre-0123456789abcdef.json", "sha256": "0123456789abcdef...", "size": 4321}]}
 ```
 
