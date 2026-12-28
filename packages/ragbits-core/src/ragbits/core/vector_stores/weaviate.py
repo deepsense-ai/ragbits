@@ -255,7 +255,9 @@ class WeaviateVectorStore(VectorStoreWithEmbedder[WeaviateVectorStoreOptions]):
         # Weaviate documentation says that all distance methods are "smaller is better":
         # https://weaviate.io/developers/weaviate/config-refs/distances#available-distance-metrics
         score_multiplier = -1
-        score_threshold = merged_options.score_threshold
+        score_threshold = (
+            None if merged_options.score_threshold is None else merged_options.score_threshold * score_multiplier
+        )
         async with self._client:
             with trace(
                 text=text,
