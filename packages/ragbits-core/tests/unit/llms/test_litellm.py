@@ -1,5 +1,6 @@
 import json
 import pickle
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -458,7 +459,7 @@ async def test_create_router_from_self_and_options():
     assert router.enable_pre_call_checks is True
     assert len(router.model_list) == 1
 
-    model_config = router.model_list[0]
+    model_config = cast(dict[str, Any], router.model_list[0])
     assert model_config["model_name"] == "gpt-3.5-turbo"
     assert model_config["litellm_params"]["model"] == "gpt-3.5-turbo"
     assert model_config["litellm_params"]["api_key"] == "test_key"
@@ -470,6 +471,6 @@ async def test_create_router_from_self_and_options():
     # Test with TPM/RPM limits
     router_with_limits = llm._create_router_from_self_and_options(LiteLLMOptions(tpm=1000, rpm=60))
 
-    model_config_with_limits = router_with_limits.model_list[0]
+    model_config_with_limits = cast(dict[str, Any], router_with_limits.model_list[0])
     assert model_config_with_limits["litellm_params"]["tpm"] == 1000
     assert model_config_with_limits["litellm_params"]["rpm"] == 60

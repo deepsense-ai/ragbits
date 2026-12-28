@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 import litellm
 import pytest
 
@@ -113,7 +115,8 @@ def test_from_config_with_router():
     assert embedder.api_key == "test_api_key"
     assert isinstance(embedder.router, litellm.router.Router)
     assert len(embedder.router.model_list) == 2
-    assert embedder.router.model_list[0]["model_name"] == "small"
-    assert embedder.router.model_list[0]["litellm_params"]["dimensions"] == 3000
-    assert embedder.router.model_list[1]["model_name"] == "large"
-    assert embedder.router.model_list[1]["litellm_params"]["model"] == "text-embedding-3-large"
+    model_list = cast(list[dict[str, Any]], embedder.router.model_list)
+    assert model_list[0]["model_name"] == "small"
+    assert model_list[0]["litellm_params"]["dimensions"] == 3000
+    assert model_list[1]["model_name"] == "large"
+    assert model_list[1]["litellm_params"]["model"] == "text-embedding-3-large"
