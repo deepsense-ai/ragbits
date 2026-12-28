@@ -202,6 +202,45 @@ async def test_vector_store_retrieve(
         assert result.entry.image_bytes == expected.image_bytes
 
 
+@pytest.mark.parametrize(
+    ("distance_method", "score_threshold"),
+    [
+        ("cosine", 0.5),  # scores: near 1.0, mid ~0.71, far 0.0
+        ("l2", -1.2),  # scores: near 0.0, mid -1.0, far ~-1.41
+        ("ip", 0.5),  # scores: near 1.0, mid 1.0, far 0.0
+    ],
+)
+async def test_pgvector_retrieve_filters_by_score_threshold(
+    pgvector_test_db: asyncpg.Pool,
+    distance_method: str,
+    score_threshold: float,
+) -> None:
+    entries = [
+        VectorStoreEntry(id=UUID("00000000-0000-0000-0000-000000000001"), text="near"),
+        VectorStoreEntry(id=UUID("00000000-0000-0000-0000-000000000002"), text="mid"),
+        VectorStoreEntry(id=UUID("00000000-0000-0000-0000-000000000003"), text="far"),
+    ]
+    embedder = NoopEmbedder(
+        return_values=[
+            [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],  # for storage
+            [[1.0, 0.0, 0.0]],  # for retrieval
+        ]
+    )
+    vector_store = PgVectorStore(
+        client=pgvector_test_db,
+        table_name="score_threshold_test",
+        embedder=embedder,
+        vector_size=3,
+        distance_method=distance_method,
+    )
+    await vector_store.store(entries)
+
+    results = await vector_store.retrieve(text="query", options=VectorStoreOptions(score_threshold=score_threshold))
+
+    assert {result.entry.text for result in results} == {"near", "mid"}
+    assert all(result.score >= score_threshold for result in results)
+
+
 async def test_vector_store_retrieve_order(
     vector_store: VectorStoreWithDenseEmbedder,
     vector_store_entries: list[VectorStoreEntry],

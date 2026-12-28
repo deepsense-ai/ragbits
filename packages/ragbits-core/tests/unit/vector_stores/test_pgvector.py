@@ -99,7 +99,7 @@ def test_create_retrieve_query_with_options(mock_pgvector_store: PgVectorStore) 
     result, values = mock_pgvector_store._create_retrieve_query(
         vector=VECTOR_EXAMPLE, query_options=VectorStoreOptions(score_threshold=0.1, k=10)
     )
-    expected_query = f"""SELECT *, vector <=> $1 as distance, 1 - (vector <=> $1) as score FROM {TEST_TABLE_NAME} WHERE score >= $2 ORDER BY distance LIMIT $3;"""  # noqa S608
+    expected_query = f"""SELECT *, vector <=> $1 as distance, 1 - (vector <=> $1) as score FROM {TEST_TABLE_NAME} WHERE 1 - (vector <=> $1) >= $2 ORDER BY distance LIMIT $3;"""  # noqa S608
     expected_values = ["[0.1, 0.2, 0.3]", 0.1, 10]
     assert result == expected_query
     assert values == expected_values
@@ -110,7 +110,7 @@ def test_create_retrieve_query_with_options_for_ip_distance(mock_pgvector_store:
     result, values = mock_pgvector_store._create_retrieve_query(
         vector=VECTOR_EXAMPLE, query_options=VectorStoreOptions(score_threshold=0.1, k=10)
     )
-    expected_query = f"""SELECT *, vector <#> $1 as distance, (vector <#> $1) * -1 as score FROM {TEST_TABLE_NAME} WHERE score >= $2 ORDER BY distance LIMIT $3;"""  # noqa S608
+    expected_query = f"""SELECT *, vector <#> $1 as distance, (vector <#> $1) * -1 as score FROM {TEST_TABLE_NAME} WHERE (vector <#> $1) * -1 >= $2 ORDER BY distance LIMIT $3;"""  # noqa S608
     expected_values = ["[0.1, 0.2, 0.3]", 0.1, 10]
     assert result == expected_query
     assert values == expected_values
@@ -365,7 +365,7 @@ async def test_retrieve_with_where_clause_and_score_threshold(
     mock_conn.fetch.assert_called_once()
     calls = mock_conn.fetch.mock_calls
     assert calls[0].args[0].startswith("SELECT *, vector <=> $1 as distance, 1 - (vector <=> $1) as score FROM")
-    assert calls[0].args[0].endswith("WHERE score >= $2 AND metadata @> $3 ORDER BY distance LIMIT $4;")
+    assert calls[0].args[0].endswith("WHERE 1 - (vector <=> $1) >= $2 AND metadata @> $3 ORDER BY distance LIMIT $4;")
 
 
 @pytest.mark.asyncio
