@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from typing import cast
 
 import pytest
@@ -10,6 +10,7 @@ from ragbits.agents._main import AgentOptions, AgentResult, AgentResultStreaming
 from ragbits.agents.confirmation import ConfirmationRequest
 from ragbits.agents.exceptions import (
     AgentInvalidPromptInputError,
+    AgentMaxTokensExceededError,
     AgentMaxTurnsExceededError,
     AgentToolNotAvailableError,
     AgentToolNotSupportedError,
@@ -25,6 +26,7 @@ from ragbits.agents.hooks import (
 from ragbits.core.llms.base import ToolCall as ToolCallModel
 from ragbits.core.llms.base import Usage, UsageItem
 from ragbits.core.llms.mock import MockLLM, MockLLMOptions
+from ragbits.core.prompt.base import BasePrompt
 from ragbits.core.prompt.prompt import Prompt
 
 
@@ -631,6 +633,98 @@ async def test_agent_history_with_tools(llm_with_tool_call: MockLLM, method: Cal
     assert agent.history[3]["role"] == "tool"
     assert agent.history[4]["role"] == "assistant"
     assert agent.history[4]["content"] == "Temperature is 72 fahrenheit"
+
+
+class MaxTokensRecordingLLM(MockLLM):
+    """MockLLM that records the max_tokens value of every request."""
+
+    def __init__(self, default_options: MockLLMOptions | None = None) -> None:
+        super().__init__(default_options=default_options)
+        self.max_tokens: list[int | None] = []
+
+    def count_tokens(self, prompt: BasePrompt) -> int:  # noqa: PLR6301
+        return 10
+
+    def _record(self, options: MockLLMOptions) -> None:
+        self.max_tokens.append(options.max_tokens if isinstance(options.max_tokens, int) else None)
+
+    async def _call(self, prompt, options, tools=None, tool_choice=None) -> list[dict]:  # noqa: ANN001
+        self._record(options)
+        return await super()._call(prompt, options, tools, tool_choice)
+
+    async def _call_streaming(self, prompt, options, tools=None, tool_choice=None) -> AsyncGenerator[dict, None]:  # noqa: ANN001
+        self._record(options)
+        return await super()._call_streaming(prompt, options, tools, tool_choice)
+
+
+@pytest.mark.parametrize("method", [_run, _run_streaming])
+async def test_token_limits_do_not_leak_to_other_agents(method: Callable):
+    """Test that the limits of one agent don't cap other agents using the same LLM."""
+    llm = MaxTokensRecordingLLM()
+    limited_agent: Agent = Agent(llm=llm, default_options=AgentOptions(max_total_tokens=1000))
+    agent: Agent = Agent(llm=llm)
+
+    await method(limited_agent, "Test input")
+    await method(agent, "Test input")
+
+    assert llm.max_tokens == [1000, None]
+
+
+# Every MockLLM request uses 10 prompt tokens and 20 completion tokens
+@pytest.mark.parametrize("method", [_run, _run_streaming])
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (AgentOptions(max_total_tokens=1000), [1000, 970]),
+        (AgentOptions(max_completion_tokens=25), [25, 5]),
+        (AgentOptions(max_prompt_tokens=1000), [None, None]),
+        (AgentOptions(max_total_tokens=1000, max_completion_tokens=500, max_prompt_tokens=400), [500, 480]),
+    ],
+)
+async def test_max_tokens_is_what_is_left_of_the_limits(
+    llm_with_tool_call: MockLLM, method: Callable, options: AgentOptions, expected: list[int | None]
+):
+    """Test that each limit is reduced only by the tokens it counts."""
+    llm = MaxTokensRecordingLLM(llm_with_tool_call.default_options)
+    agent: Agent = Agent(llm=llm, tools=[get_weather], default_options=options)
+
+    await method(agent, "Test input")
+
+    assert llm.max_tokens == expected
+
+
+@pytest.mark.parametrize("method", [_run, _run_streaming])
+@pytest.mark.parametrize(
+    ("default_options", "llm_options"),
+    [
+        (MockLLMOptions(max_tokens=50), None),
+        (None, MockLLMOptions(max_tokens=50)),
+        (MockLLMOptions(max_tokens=50), MockLLMOptions(response="Test LLM output")),
+    ],
+)
+async def test_token_limits_keep_lower_max_tokens(
+    method: Callable, default_options: MockLLMOptions | None, llm_options: MockLLMOptions | None
+):
+    """Test that a limit doesn't raise max_tokens set by the user."""
+    llm = MaxTokensRecordingLLM(default_options)
+    agent: Agent = Agent(llm=llm, default_options=AgentOptions(llm_options=llm_options, max_total_tokens=1000))
+
+    await method(agent, "Test input")
+
+    assert llm.max_tokens == [50]
+
+
+@pytest.mark.parametrize("method", [_run, _run_streaming])
+async def test_raises_when_completion_tokens_are_used_up(llm_with_tool_call: MockLLM, method: Callable):
+    """Test that the agent stops instead of asking the LLM for 0 tokens."""
+    llm = MaxTokensRecordingLLM(llm_with_tool_call.default_options)
+    agent: Agent = Agent(llm=llm, tools=[get_weather], default_options=AgentOptions(max_completion_tokens=20))
+
+    with pytest.raises(AgentMaxTokensExceededError) as exc_info:
+        await method(agent, "Test input")
+
+    assert exc_info.value.limit_type == "completion"
+    assert llm.max_tokens == [20]
 
 
 @pytest.mark.parametrize("method", [_run, _run_streaming])
