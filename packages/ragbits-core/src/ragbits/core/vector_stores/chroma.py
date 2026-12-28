@@ -316,6 +316,8 @@ class ChromaVectorStore(VectorStoreWithDenseEmbedder[VectorStoreOptions]):
 
         # Metadata is stored flattened, so the filter has to be flattened too
         flat_where = flatten_dict(where)
+        if not flat_where:
+            return None
 
         # If there are multiple filters, combine them with $and
         if len(flat_where) > 1:

@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 from uuid import UUID
 
 import pytest
+from chromadb import EphemeralClient
 
 from ragbits.core.embeddings.dense import NoopEmbedder
 from ragbits.core.utils.pydantic import _pydantic_bytes_to_hex
@@ -302,3 +303,35 @@ async def test_retrieve_flattens_multi_key_nested_where(mock_chromadb_store: Chr
     assert mock_chromadb_store._collection.query.call_args.kwargs["where"] == {  # type: ignore
         "$and": [{"document_meta.title": "t"}, {"document_meta.document_type": "x"}]
     }
+
+
+@pytest.mark.parametrize(
+    ("where", "expected_count"),
+    [
+        ({"document_meta": {"title": "x"}}, 1),
+        ({"document_meta": {"title": "x", "document_type": "txt"}}, 1),
+        ({"foo": "bar", "document_meta": {"title": "x"}}, 1),
+        ({"a": {"b": {"c": 1}}}, 1),
+        ({"document_meta": {"title": "nope"}}, 0),
+        ({"document_meta": {}}, 1),  # nothing left to filter on, so no constraint
+    ],
+    ids=["single-nested", "single-key-multi-nested", "mixed-keys", "deep-nested", "no-match", "empty-nested"],
+)
+async def test_where_filters_against_real_chroma(where: dict, expected_count: int) -> None:
+    store = ChromaVectorStore(
+        client=EphemeralClient(),
+        index_name=f"where_{uuid.uuid4().hex}",
+        embedder=NoopEmbedder(return_values=[[[0.1, 0.2, 0.3]]]),
+    )
+    await store.store(
+        [
+            VectorStoreEntry(
+                id=UUID(int=1),
+                text="entry",
+                metadata={"foo": "bar", "document_meta": {"title": "x", "document_type": "txt"}, "a": {"b": {"c": 1}}},
+            )
+        ]
+    )
+
+    assert len(await store.list(where=where)) == expected_count
+    assert len(await store.retrieve("query", options=VectorStoreOptions(where=where))) == expected_count
