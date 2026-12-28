@@ -31,7 +31,8 @@
     "*.css"
   ],
   "scripts": {
-    "build": "node ../../../../../../channels/web/scripts/build-lib.mjs"
+    "build": "node ../../../../../../channels/web/scripts/build-lib.mjs",
+    "prepare": "node ../../../../../../channels/web/scripts/prepare-from-git.mjs"
   },
   "peerDependencies": {
     "@ragbits/agui": "^2.0.0-rc.2",

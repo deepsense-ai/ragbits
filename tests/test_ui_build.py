@@ -11,6 +11,7 @@ should ever silently get the other.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 from pathlib import Path
 
@@ -61,6 +62,25 @@ def test_the_shipped_app_wins_over_a_surrounding_checkout_and_is_staged(monkeypa
     assert app_dir == work / "apps" / "chat"
     assert (app_dir / "package.json").is_file(), "the shipped source was copied, not just pointed at"
     assert staged is None, "a work directory the caller named is theirs to keep"
+
+
+def test_the_distribution_carries_the_script_its_packages_run_on_install():
+    """`npm install` in the staged copy runs `prepare` of every member, so a script missing from the
+    wheel fails the build of every project image."""
+    repo = Path(__file__).resolve().parents[1]
+    # Read, not imported: the hook needs hatchling, which only a build environment has.
+    module = ast.parse((repo / "core/rb2/hatch_build.py").read_text())
+    sources = next(
+        ast.literal_eval(node.value)
+        for node in module.body
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "SOURCES"
+    )
+    web = repo / "channels/web"
+    packages = [source for source in sources if source.startswith("packages/")]
+    assert packages
+    for package in packages:
+        script = json.loads((web / package / "package.json").read_text())["scripts"]["prepare"].split()[1]
+        assert (web / package / script).resolve().relative_to(web).as_posix() in sources
 
 
 def test_an_installed_checkout_is_built_in_place(monkeypatch, tmp_path):

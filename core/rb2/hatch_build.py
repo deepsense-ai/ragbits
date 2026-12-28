@@ -28,6 +28,7 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 #: (the extension-UI glob matches nothing here, and npm ignores a lock entry for a member it cannot
 #: find), and `npm install` takes its resolutions from the lock this repo tested with. The base
 #: tsconfig is what every package's own `tsconfig.json` extends, and Vite reads it per source file.
+#: The script is the packages' `prepare`, which that `npm install` runs (it does nothing there).
 SOURCES = (
     "package.json",
     "package-lock.json",
@@ -36,6 +37,7 @@ SOURCES = (
     "packages/agui",
     "packages/agui-react",
     "packages/chat",
+    "scripts/prepare-from-git.mjs",
 )
 
 #: Build output, installed dependencies, and tests: none of them belong in a distribution.
