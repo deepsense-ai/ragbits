@@ -1,4 +1,6 @@
+import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -11,7 +13,10 @@ from ragbits.document_search.ingestion.parsers.exceptions import ParserNotFoundE
 from ragbits.document_search.ingestion.parsers.router import DocumentParserRouter
 from ragbits.document_search.ingestion.strategies.base import IngestStrategy
 from ragbits.document_search.ingestion.strategies.batched import BatchedIngestStrategy
-from ragbits.document_search.ingestion.strategies.ray import RayDistributedIngestStrategy
+from ragbits.document_search.ingestion.strategies.ray import (
+    RayDistributedIngestStrategy,
+    _init_local_ray_under_uv_run,
+)
 from ragbits.document_search.ingestion.strategies.sequential import SequentialIngestStrategy
 
 
@@ -126,3 +131,40 @@ async def test_batched_ingest_strategy_fails_documents_on_zero_index_batch_size(
     assert len(results.failed) == 2
     assert all(result.error is not None and result.error.type is ValueError for result in results.failed)
     assert await vector_store.list() == []
+
+
+@pytest.mark.parametrize(
+    ("env", "initialized", "running_cluster", "expected"),
+    [
+        ({"UV": "uv"}, False, None, True),
+        ({}, False, None, False),
+        ({"UV": "uv"}, True, None, False),
+        ({"UV": "uv"}, False, "127.0.0.1:6379", False),
+        ({"UV": "uv", "RAY_ADDRESS": "10.0.0.1:6379"}, False, None, False),
+    ],
+    ids=["uv_run", "no_uv", "initialized", "running_cluster", "ray_address"],
+)
+def test_local_ray_workers_use_driver_environment_under_uv_run(
+    monkeypatch: pytest.MonkeyPatch,
+    env: dict[str, str],
+    initialized: bool,
+    running_cluster: str | None,
+    expected: bool,
+) -> None:
+    for name in ("UV", "RAY_ADDRESS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    with (
+        patch("ray.is_initialized", return_value=initialized),
+        patch("ray._private.utils.read_ray_address", return_value=running_cluster),
+        patch("ray.init") as init,
+    ):
+        _init_local_ray_under_uv_run()
+
+    assert init.called is expected
+    if expected:
+        assert init.call_args.kwargs["runtime_env"] == {
+            "env_vars": {"UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_NO_SYNC": "1"}
+        }
