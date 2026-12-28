@@ -1,3 +1,4 @@
+import hashlib
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -41,6 +42,10 @@ class WebSource(Source):
         parsed_url = urlparse(self.url)
         url_path, file_name = ("/" + parsed_url.netloc + parsed_url.path).rsplit("/", 1)
         normalized_url_path = re.sub(r"\W", "_", url_path) + file_name
+        if parsed_url.query:
+            # URLs that differ only in the query can point to different files
+            query_hash = hashlib.sha256(parsed_url.query.encode()).hexdigest()[:16]
+            normalized_url_path = f"{query_hash}_{normalized_url_path}"
         domain_name = parsed_url.netloc
 
         local_dir = get_local_storage_dir()

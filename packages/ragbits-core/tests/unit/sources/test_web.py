@@ -1,7 +1,11 @@
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
+from ragbits.core.sources.base import LOCAL_STORAGE_DIR_ENV
 from ragbits.core.sources.exceptions import SourceNotFoundError
 from ragbits.core.sources.web import WebSource
 
@@ -74,3 +78,21 @@ async def test_passed_headers_are_none_by_default(client_session_mock: MagicMock
 
     assert session_mock.get.call_args.args[0] == expected_url
     assert session_mock.get.call_args.kwargs["headers"] is None
+
+
+async def test_urls_with_different_queries_use_different_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(LOCAL_STORAGE_DIR_ENV, str(tmp_path))
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text=f"document {request.query['id']}")
+
+    app = web.Application()
+    app.router.add_get("/download/file.txt", handler)
+
+    async with TestServer(app) as server:
+        first_path = await WebSource(url=str(server.make_url("/download/file.txt?id=1"))).fetch()
+        second_path = await WebSource(url=str(server.make_url("/download/file.txt?id=2"))).fetch()
+
+    assert first_path.read_text() == "document 1"
+    assert second_path.read_text() == "document 2"
+    assert first_path.suffix == second_path.suffix == ".txt"
