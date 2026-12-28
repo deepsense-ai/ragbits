@@ -285,6 +285,7 @@ async def nested_store_fixture() -> InMemoryVectorStore:
                     "document_meta": {"title": "Cats", "source": {"type": "local", "path": "cats.txt"}},
                     "tags": ["pet", "small"],
                     "authors": [{"name": "Ann", "role": "editor"}],
+                    "reviewed": True,
                 },
             ),
             VectorStoreEntry(
@@ -293,6 +294,7 @@ async def nested_store_fixture() -> InMemoryVectorStore:
                 metadata={
                     "document_meta": {"title": "Dogs", "source": {"type": "local", "path": "dogs.txt"}},
                     "tags": ["pet", "big"],
+                    "reviewed": 1,
                 },
             ),
             VectorStoreEntry(id=uuid4(), text="plain", metadata={"document_meta": "Cats", "tags": "pet"}),
@@ -335,3 +337,26 @@ async def test_retrieve_nested_where(nested_store: InMemoryVectorStore) -> None:
 
     assert len(results) == 1
     assert results[0].entry.text == "cats"
+
+
+async def test_where_with_list_of_partial_dicts(nested_store: InMemoryVectorStore) -> None:
+    results = await nested_store.list(where={"authors": [{"name": "Ann"}]})  # type: ignore[dict-item]
+
+    assert len(results) == 1
+    assert results[0].text == "cats"
+
+
+async def test_where_with_flat_and_nested_keys(nested_store: InMemoryVectorStore) -> None:
+    results = await nested_store.list(where={"tags": ["pet"], "document_meta": {"title": "Dogs"}})  # type: ignore[dict-item]
+
+    assert len(results) == 1
+    assert results[0].text == "dogs"
+
+
+@pytest.mark.parametrize(("value", "expected_text"), [(True, "cats"), (1, "dogs")])
+async def test_where_does_not_match_bool_with_int(
+    nested_store: InMemoryVectorStore, value: bool | int, expected_text: str
+) -> None:
+    results = await nested_store.list(where={"reviewed": value})
+
+    assert [result.text for result in results] == [expected_text]

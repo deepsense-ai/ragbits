@@ -166,7 +166,13 @@ class InMemoryVectorStore(VectorStoreWithEmbedder[VectorStoreOptions]):
 
     @staticmethod
     def _contains(actual: Any, expected: Any) -> bool:  # noqa: ANN401
-        """Check if the expected value is contained in the actual value, including nested dictionaries and lists."""
+        """
+        Check if the expected value is contained in the actual value, including nested dictionaries and lists.
+
+        Follows the same containment rules as PostgreSQL JSONB `@>` (used by `PgVectorStore`): dictionaries match
+        when every expected key matches, lists match when every expected item is found in the actual list (in any
+        order), and other values match when they are equal. Note that other vector stores may treat lists differently.
+        """
         if isinstance(expected, dict):
             return isinstance(actual, dict) and all(
                 key in actual and InMemoryVectorStore._contains(actual[key], value) for key, value in expected.items()
@@ -175,4 +181,7 @@ class InMemoryVectorStore(VectorStoreWithEmbedder[VectorStoreOptions]):
             return isinstance(actual, list) and all(
                 any(InMemoryVectorStore._contains(item, value) for item in actual) for value in expected
             )
+        # bool is a subclass of int in Python (True == 1), but JSON keeps booleans and numbers apart
+        if isinstance(actual, bool) != isinstance(expected, bool):
+            return False
         return actual == expected
