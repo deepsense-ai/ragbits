@@ -10,6 +10,7 @@
 - Raise an error for non-positive batch sizes. A zero batch size previously skipped every input item.
 - Added support for pydantic models in `convert_function_to_function_schema`
 - Fixed `HybridSearchVectorStore.retrieve` returning more than `k` results after fusion (#984)
+- Fixed `WeaviateVectorStore.retrieve` applying `score_threshold` with the wrong sign (#1020). It now keeps entries with score >= `score_threshold`, like the other vector stores. If you passed a positive value as a max distance, pass its negative instead (e.g. `0.3` becomes `-0.3`)
 
 ## 1.6.2 (2026-03-26)
 

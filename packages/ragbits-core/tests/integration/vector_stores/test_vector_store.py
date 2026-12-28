@@ -202,6 +202,46 @@ async def test_vector_store_retrieve(
         assert result.entry.image_bytes == expected.image_bytes
 
 
+@pytest.mark.parametrize(
+    ("score_threshold", "expected_texts"),
+    [
+        (-0.5, {"near", "mid"}),  # scores: near 0.0, mid ~-0.29, far -1.0
+        (0.5, set()),  # Weaviate scores are -distance, so never above 0
+    ],
+)
+async def test_weaviate_retrieve_filters_by_score_threshold(
+    weaviate_test_db: WeaviateContainer,
+    score_threshold: float,
+    expected_texts: set[str],
+) -> None:
+    entries = [
+        VectorStoreEntry(id=UUID("00000000-0000-0000-0000-000000000001"), text="near"),
+        VectorStoreEntry(id=UUID("00000000-0000-0000-0000-000000000002"), text="mid"),
+        VectorStoreEntry(id=UUID("00000000-0000-0000-0000-000000000003"), text="far"),
+    ]
+    embedder = NoopEmbedder(
+        return_values=[
+            [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],  # for storage
+            [[1.0, 0.0, 0.0]],  # for retrieval
+        ]
+    )
+    vector_store = WeaviateVectorStore(
+        client=weaviate.use_async_with_local(
+            host=weaviate_test_db.get_container_host_ip(),
+            port=int(weaviate_test_db.get_exposed_port(8080)),
+            grpc_port=int(weaviate_test_db.get_exposed_port(50051)),
+        ),
+        index_name="score_threshold_test",
+        embedder=embedder,
+    )
+    await vector_store.store(entries)
+
+    results = await vector_store.retrieve(text="query", options=VectorStoreOptions(score_threshold=score_threshold))
+
+    assert {result.entry.text for result in results} == expected_texts
+    assert all(result.score >= score_threshold for result in results)
+
+
 async def test_vector_store_retrieve_order(
     vector_store: VectorStoreWithDenseEmbedder,
     vector_store_entries: list[VectorStoreEntry],
