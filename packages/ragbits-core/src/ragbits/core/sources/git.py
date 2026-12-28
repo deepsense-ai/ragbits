@@ -161,6 +161,9 @@ class GitSource(Source):
             if file_path.is_file():
                 # Convert to relative path within the repository
                 relative_path = file_path.relative_to(repo_dir)
+                # Skip Git's own files, which patterns like "**/*" also match
+                if ".git" in relative_path.parts:
+                    continue
                 file_sources.append(cls(repo_url=repo_url, file_path=str(relative_path), branch=branch))
 
         return file_sources

@@ -8,6 +8,7 @@
 - Require weaviate-client 4.16.10 or newer in the `weaviate` extra. Older versions can be installed together with protobuf 7, which makes filters on boolean metadata fail.
 - Fixed `LiteLLM` failing with recent litellm versions when the provider reports no token usage
 - Raise an error for non-positive batch sizes. A zero batch size previously skipped every input item.
+- Fixed `GitSource.list_sources` listing files from `.git` and `LocalFileSource.list_sources` listing directories
 - Added support for pydantic models in `convert_function_to_function_schema`
 - Fixed `HybridSearchVectorStore.retrieve` returning more than `k` results after fusion (#984)
 
