@@ -2,6 +2,27 @@
 
 The Ragbits document search pipeline consists of three sequential steps: query rephrasing, vector search, and reranking. Each step can be parameterized, enabling more sophisticated retrieval.
 
+## Search several questions
+
+Use the same configured `DocumentSearch` instance for a list of questions:
+
+```python
+questions = ["Where is Kraków?", "Which river runs through Kraków?"]
+groups = await document_search.search_batch(questions, batch_size=8)
+for question, elements in zip(questions, groups, strict=True):
+    print(question, [element.text_representation for element in elements])
+```
+
+Each question is independent. Results follow the input order, including repeated
+questions and empty matches. An empty input returns an empty list.
+
+With `LLMQueryRephraser`, each batch (default 16 questions) uses one call to
+`LLM.generate` with a list of prompts. The provider determines how many network
+requests this takes. Other rephrasers call `rephrase` per question unless they
+implement `rephrase_batch`. Vector search and reranking run separately for each
+question with the same options as `search`. The first error stops the search
+and propagates to the caller without returning partial results.
+
 ## Search vectors
 
 Searching for elements is performed using a vector store. [`DocumentSearch`][ragbits.document_search.DocumentSearch] utilizes [`Element`][ragbits.document_search.documents.element.Element] to format entry in the [`VectorStore`][ragbits.core.vector_stores.VectorStore]. The retrieval strategy at this stage depends on the chosen vector store implementation.

@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import ClassVar, TypeVar
 
 from ragbits.core.options import Options
@@ -37,3 +37,9 @@ class QueryRephraser(ConfigurableComponent[QueryRephraserOptionsT], ABC):
         Returns:
             The rephrased queries.
         """
+
+    async def rephrase_batch(
+        self, queries: Sequence[str], options: QueryRephraserOptionsT | None = None
+    ) -> Sequence[Iterable[str]]:
+        """Return one group per input, in order. Override to batch calls to a provider."""
+        return [await self.rephrase(query, options) for query in queries]

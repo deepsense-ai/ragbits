@@ -215,25 +215,60 @@ class DocumentSearch(
         """
         merged_options = (self.default_options | options) if options else self.default_options
         query_rephraser_options = merged_options.query_rephraser_options or None
-        vector_store_options = merged_options.vector_store_options or None
-        reranker_options = merged_options.reranker_options or None
 
         with trace(query=query, options=merged_options) as outputs:
             queries = await self.query_rephraser.rephrase(query, query_rephraser_options)
-            elements = [
-                [
-                    Element.from_vector_db_entry(result.entry, result.score)
-                    for result in await self.vector_store.retrieve(query, vector_store_options)
-                ]
-                for query in queries
-            ]
-            outputs.results = await self.reranker.rerank(
-                elements=elements,
-                query=query,
-                options=reranker_options,
-            )
-
+            outputs.results = await self._retrieve_and_rerank(query, queries, merged_options)
         return outputs.results
+
+    async def search_batch(
+        self,
+        queries: Sequence[str],
+        options: DocumentSearchOptions[QueryRephraserOptionsT, VectorStoreOptionsT, RerankerOptionsT] | None = None,
+        *,
+        batch_size: int = 16,
+    ) -> list[Sequence[Element]]:
+        """
+        Search multiple questions, returning one result sequence per question in input order.
+
+        Args:
+            queries: Questions to search for, including any duplicates.
+            options: Retrieval options applied to each question.
+            batch_size: Maximum questions per rephrasing call. Retrieval and reranking
+                run separately for each question. The first error stops processing.
+        """
+        if isinstance(queries, str):
+            raise TypeError("queries must be a sequence of questions, not a single string")
+        if batch_size < 1:
+            raise ValueError("batch_size must be positive")
+
+        merged_options = (self.default_options | options) if options else self.default_options
+        results = []
+        for start in range(0, len(queries), batch_size):
+            batch = queries[start : start + batch_size]
+            groups = await self.query_rephraser.rephrase_batch(batch, merged_options.query_rephraser_options or None)
+            if len(groups) != len(batch):
+                raise ValueError("Expected one group of rephrased queries per question")
+            for query, variants in zip(batch, groups, strict=True):
+                with trace(query=query, options=merged_options) as outputs:
+                    outputs.results = await self._retrieve_and_rerank(query, variants, merged_options)
+                    results.append(outputs.results)
+        return results
+
+    async def _retrieve_and_rerank(
+        self,
+        query: str,
+        variants: Iterable[str],
+        options: DocumentSearchOptions[QueryRephraserOptionsT, VectorStoreOptionsT, RerankerOptionsT],
+    ) -> Sequence[Element]:
+        elements = [
+            [
+                Element.from_vector_db_entry(result.entry, result.score)
+                for result in await self.vector_store.retrieve(variant, options.vector_store_options or None)
+            ]
+            for variant in variants
+        ]
+        return await self.reranker.rerank(elements=elements, query=query, options=options.reranker_options or None)
 
     @traceable
     async def ingest(
