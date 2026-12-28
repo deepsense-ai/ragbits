@@ -1,11 +1,12 @@
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from pydantic import computed_field
 
 from ragbits.core.embeddings.dense import NoopEmbedder
 from ragbits.core.sources.local import LocalFileSource
-from ragbits.core.vector_stores.base import EmbeddingType, VectorStoreOptions
+from ragbits.core.vector_stores.base import EmbeddingType, VectorStoreEntry, VectorStoreOptions
 from ragbits.core.vector_stores.in_memory import InMemoryVectorStore
 from ragbits.document_search.documents.document import DocumentMeta, DocumentType
 from ragbits.document_search.documents.element import Element
@@ -270,3 +271,92 @@ async def test_where_limit(store: InMemoryVectorStore) -> None:
 
     assert len(results) == 1
     assert results[0].metadata["name"] == "hairy"
+
+
+@pytest.fixture(name="nested_store")
+async def nested_store_fixture() -> InMemoryVectorStore:
+    store = InMemoryVectorStore(embedder=NoopEmbedder())
+    await store.store(
+        [
+            VectorStoreEntry(
+                id=uuid4(),
+                text="cats",
+                metadata={
+                    "document_meta": {"title": "Cats", "source": {"type": "local", "path": "cats.txt"}},
+                    "tags": ["pet", "small"],
+                    "authors": [{"name": "Ann", "role": "editor"}],
+                    "reviewed": True,
+                },
+            ),
+            VectorStoreEntry(
+                id=uuid4(),
+                text="dogs",
+                metadata={
+                    "document_meta": {"title": "Dogs", "source": {"type": "local", "path": "dogs.txt"}},
+                    "tags": ["pet", "big"],
+                    "reviewed": 1,
+                },
+            ),
+            VectorStoreEntry(id=uuid4(), text="plain", metadata={"document_meta": "Cats", "tags": "pet"}),
+        ]
+    )
+    return store
+
+
+async def test_nested_where(nested_store: InMemoryVectorStore) -> None:
+    results = await nested_store.list(where={"document_meta": {"title": "Cats"}})
+
+    assert len(results) == 1
+    assert results[0].text == "cats"
+
+
+async def test_deeply_nested_where(nested_store: InMemoryVectorStore) -> None:
+    results = await nested_store.list(where={"document_meta": {"source": {"path": "cats.txt"}}})
+
+    assert len(results) == 1
+    assert results[0].text == "cats"
+
+
+async def test_nested_where_empty_results(nested_store: InMemoryVectorStore) -> None:
+    results = await nested_store.list(where={"document_meta": {"title": "Birds"}})
+
+    assert len(results) == 0
+
+
+async def test_where_with_list(nested_store: InMemoryVectorStore) -> None:
+    results = await nested_store.list(where={"tags": ["small"]})  # type: ignore[dict-item]
+
+    assert len(results) == 1
+    assert results[0].text == "cats"
+
+
+async def test_retrieve_nested_where(nested_store: InMemoryVectorStore) -> None:
+    results = await nested_store.retrieve(
+        "query", options=VectorStoreOptions(where={"document_meta": {"title": "Cats"}})
+    )
+
+    assert len(results) == 1
+    assert results[0].entry.text == "cats"
+
+
+async def test_where_with_list_of_partial_dicts(nested_store: InMemoryVectorStore) -> None:
+    results = await nested_store.list(where={"authors": [{"name": "Ann"}]})  # type: ignore[dict-item]
+
+    assert len(results) == 1
+    assert results[0].text == "cats"
+
+
+async def test_where_with_flat_and_nested_keys(nested_store: InMemoryVectorStore) -> None:
+    results = await nested_store.list(where={"tags": ["pet"], "document_meta": {"title": "Dogs"}})  # type: ignore[dict-item]
+
+    assert len(results) == 1
+    assert results[0].text == "dogs"
+
+
+@pytest.mark.parametrize(("value", "expected_text"), [(True, "cats"), (1, "dogs")])
+async def test_where_does_not_match_bool_with_int(
+    nested_store: InMemoryVectorStore, value: bool | int, expected_text: str
+) -> None:
+    results = await nested_store.list(where={"reviewed": value})
+
+    assert [result.text for result in results] == [expected_text]
