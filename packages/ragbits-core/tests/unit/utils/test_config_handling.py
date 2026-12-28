@@ -142,3 +142,48 @@ def test_preferred_subclass_async_factory_override():
     assert isinstance(instance, ExampleSubclass)
     assert instance.foo == "async_aligator"
     assert instance.bar == 84
+
+
+def parameterized_factory(foo: str, /, *, bar: int) -> ExampleClassWithConfigMixin:
+    return ExampleSubclass(foo, bar)
+
+
+async def async_parameterized_factory(foo: str, /, *, bar: int) -> ExampleClassWithConfigMixin:
+    return ExampleSubclass(foo, bar)
+
+
+@pytest.mark.parametrize("name", ["parameterized_factory", "async_parameterized_factory"])
+def test_factory_arguments(name: str):
+    instance = ExampleClassWithConfigMixin.subclass_from_factory(
+        f"unit.utils.test_config_handling:{name}", factory_args=["fox"], factory_kwargs={"bar": 0}
+    )
+    assert (instance.foo, instance.bar) == ("fox", 0)
+
+
+async def test_async_factory_arguments_in_running_loop():
+    instance = ExampleClassWithConfigMixin.subclass_from_factory(
+        "unit.utils.test_config_handling:async_parameterized_factory", factory_args=["fox"], factory_kwargs={"bar": 1}
+    )
+    assert (instance.foo, instance.bar) == ("fox", 1)
+
+
+def test_preferred_factory_arguments(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text(
+        """
+[tool.ragbits.core.component_preference_factories]
+other = "unit.utils.test_config_handling:example_factory"
+
+[tool.ragbits.core.component_preference_factories.example]
+path = "unit.utils.test_config_handling:parameterized_factory"
+args = ["otter"]
+kwargs = { bar = 7 }
+"""
+    )
+    config = get_config_instance(CoreConfig, subproject="core", current_dir=tmp_path)
+    instance = ExampleClassWithConfigMixin.preferred_subclass(config)
+    assert (instance.foo, instance.bar) == ("otter", 7)
+
+    override = ExampleClassWithConfigMixin.preferred_subclass(
+        config, factory_path_override="unit.utils.test_config_handling:example_factory"
+    )
+    assert (override.foo, override.bar) == ("aligator", 42)

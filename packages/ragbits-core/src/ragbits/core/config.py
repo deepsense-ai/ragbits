@@ -1,11 +1,20 @@
 import importlib
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
 from ragbits.core.llms.base import LLMType
 from ragbits.core.utils._pyproject import get_config_from_yaml, get_config_instance
+
+
+class ComponentFactoryConfig(BaseModel, extra="forbid"):
+    """A component factory with optional positional and keyword arguments."""
+
+    path: str
+    args: list[Any] = []
+    kwargs: dict[str, Any] = {}
 
 
 class CoreConfig(BaseModel):
@@ -26,8 +35,8 @@ class CoreConfig(BaseModel):
         LLMType.STRUCTURED_OUTPUT: "ragbits.core.llms.factory:simple_litellm_structured_output_factory",
     }
 
-    # Path to functions that returns instances of diffrent types of Ragbits objects
-    component_preference_factories: dict[str, str] = {}
+    # Component factory paths, optionally paired with arguments
+    component_preference_factories: dict[str, str | ComponentFactoryConfig] = {}
 
     # Path to a YAML file with preferred configuration of varius Ragbits objects
     component_preference_config_path: Path | None = None

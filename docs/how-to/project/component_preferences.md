@@ -9,7 +9,7 @@ In this guide, you will learn two methods of setting the preferred components fo
 You can specify the component preferences in two different ways: either by providing a factory function that creates the preferred instance of the component or by providing a YAML configuration file that contains the preferred configuration.
 
 ### By a Factory Function
-To set the preferred component using a factory function, you need to create a function that takes no arguments and returns an instance of the component. You then set the full Python path to this function in the `[tool.ragbits.core.component_preference_factories]` section of your project's `pyproject.toml` file.
+To set the preferred component using a factory function, you need to create a function that returns an instance of the component. You then set the full Python path to this function in the `[tool.ragbits.core.component_preference_factories]` section of your project's `pyproject.toml` file.
 
 For example, to designate [`QdrantVectorStore`][ragbits.core.vector_stores.qdrant.QdrantVectorStore] (with an in-memory `AsyncQdrantClient`) as the preferred vector store implementation, you can create a factory function like this:
 
@@ -40,6 +40,21 @@ The key `vector_store` is the name of the component type for which you are setti
 vector_store = "my_project:get_qdrant_vector_store"
 embedder = "my_project:get_litellm_embedder"
 ```
+
+If the factory takes arguments, replace the string for that component with a table.
+For example, change the function above to accept `def get_qdrant_vector_store(index_name, *, location):`
+and use `index_name=index_name` and `AsyncQdrantClient(location=location)` in its body.
+
+```toml
+[tool.ragbits.core.component_preference_factories.vector_store]
+path = "my_project:get_qdrant_vector_store"
+args = ["my_index"]
+kwargs = { location = ":memory:" }
+```
+
+This calls `get_qdrant_vector_store("my_index", location=":memory:")`. Both `args` and `kwargs` are optional.
+In Python, pass the same values as `factory_args` and `factory_kwargs` to `subclass_from_factory()`.
+An explicit `factory_path_override` replaces the entire preference, including its arguments.
 
 <a name="llm-configuration"></a>
 !!! info "LLM Specific Configuration"

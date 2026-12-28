@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import abc
 import asyncio
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -109,7 +112,12 @@ class WithConstructionConfig(abc.ABC):
         return subclass.from_config(config.config)
 
     @classmethod
-    def subclass_from_factory(cls, factory_path: str) -> Self:
+    def subclass_from_factory(
+        cls,
+        factory_path: str,
+        factory_args: Sequence[Any] = (),
+        factory_kwargs: dict[str, Any] | None = None,
+    ) -> Self:
         """
         Creates the class using the provided factory function. May return a subclass of the class,
         if requested by the factory. Supports both synchronous and asynchronous factory functions.
@@ -117,6 +125,8 @@ class WithConstructionConfig(abc.ABC):
         Args:
             factory_path: A string representing the path to the factory function
                 in the format of "module.submodule:factory_name".
+            factory_args: Positional arguments passed to the factory.
+            factory_kwargs: Keyword arguments passed to the factory.
 
         Returns:
             An instance of the class initialized with the provided factory function.
@@ -127,14 +137,16 @@ class WithConstructionConfig(abc.ABC):
         """
         factory = import_by_path(factory_path, cls.default_module)
 
-        if asyncio.iscoroutinefunction(factory):
+        obj = factory(*factory_args, **(factory_kwargs or {}))
+        if asyncio.iscoroutine(obj):
             try:
-                loop = asyncio.get_running_loop()
-                obj = asyncio.run_coroutine_threadsafe(factory, loop).result()
+                asyncio.get_running_loop()
             except RuntimeError:
-                obj = asyncio.run(factory())
-        else:
-            obj = factory()
+                obj = asyncio.run(obj)
+            else:
+                # Waiting on the caller's loop here would block that same loop.
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    obj = executor.submit(copy_context().run, asyncio.run, obj).result()
 
         if not isinstance(obj, cls):
             raise InvalidConfigError(f"The object returned by factory {factory_path} is not an instance of {cls}")
@@ -168,7 +180,9 @@ class WithConstructionConfig(abc.ABC):
             return cls.subclass_from_factory(factory_path_override)
 
         if preferred_factory := config.component_preference_factories.get(cls.configuration_key):
-            return cls.subclass_from_factory(preferred_factory)
+            if isinstance(preferred_factory, str):
+                return cls.subclass_from_factory(preferred_factory)
+            return cls.subclass_from_factory(preferred_factory.path, preferred_factory.args, preferred_factory.kwargs)
 
         if preferred_config := config.preferred_instances_config.get(cls.configuration_key):
             return cls.subclass_from_config(ObjectConstructionConfig.model_validate(preferred_config))
