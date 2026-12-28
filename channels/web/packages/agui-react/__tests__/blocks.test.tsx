@@ -161,6 +161,9 @@ describe('plainText', () => {
         ['```\nconst x = 1\n```', 'const x = 1'],
         ['5 \\* 3 < 7 & <b>tag</b>', '5 * 3 < 7 & tag'],
         ['AT&amp;T &copy; x &lt; y, but `&amp;` in code', 'AT&T © x < y, but &amp; in code'],
+        ['6.', '6.'],
+        ['2026)\n', '2026)'],
+        ['6. Yes', 'Yes'],
     ])('strips %j to %j', (markdown, expected) => {
         expect(plainText(markdown)).toBe(expected)
     })

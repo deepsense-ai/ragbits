@@ -20,6 +20,14 @@ import { Icon } from './Icon'
 
 marked.use({ gfm: true, breaks: true })
 
+/**
+ * A text that is only a number and its separator (`6.`, `2026)`) is an answer, but markdown reads
+ * it as a list with one empty item. Escaping the separator keeps it a paragraph.
+ */
+function keepLoneNumber(markdown: string): string {
+    return markdown.replace(/^\s*(\d{1,9})([.)])\s*$/, '$1\\$2')
+}
+
 // Open every rendered link in a new tab, with the usual rel hardening.
 if (typeof window !== 'undefined') {
     DOMPurify.addHook('afterSanitizeAttributes', (node) => {
@@ -45,7 +53,7 @@ export function Markdown({
     // One object per text: React 19 rewrites innerHTML whenever this prop is a new object, which
     // would drop the code-block wrappers on every re-render.
     const html = useMemo(
-        () => ({ __html: DOMPurify.sanitize(marked.parse(text, { async: false })) }),
+        () => ({ __html: DOMPurify.sanitize(marked.parse(keepLoneNumber(text), { async: false })) }),
         [text]
     )
     const body = useRef<HTMLDivElement>(null)
@@ -163,5 +171,5 @@ function tokenWords(tokens: Token[]): string {
 
 /** `markdown` as plain text: markers and raw HTML dropped, whitespace collapsed to single spaces. */
 export function plainText(markdown: string): string {
-    return tokenWords(marked.lexer(markdown)).replace(/\s+/g, ' ').trim()
+    return tokenWords(marked.lexer(keepLoneNumber(markdown))).replace(/\s+/g, ' ').trim()
 }

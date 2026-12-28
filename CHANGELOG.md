@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Ragbits v1 has its own history on the `v1` branch.
 
+## [Unreleased]
+
+### Fixed
+
+- Lists in chat messages show their numbers and bullets in applications that use Tailwind CSS.
+  A task shows its checkbox without a bullet beside it.
+- An answer that is only a number and a full stop, such as `6.`, no longer shows as an empty
+  message.
+
 ## [2.0.0rc2] — 2026-12-20
 
 ### Added
