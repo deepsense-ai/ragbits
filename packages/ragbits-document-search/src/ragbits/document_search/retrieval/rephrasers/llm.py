@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Generic
 
 from pydantic import BaseModel
@@ -7,6 +7,7 @@ from typing_extensions import Self
 from ragbits.core.audit.traces import traceable
 from ragbits.core.llms.base import LLM, LLMClientOptionsT
 from ragbits.core.prompt import Prompt
+from ragbits.core.prompt.base import BasePrompt, BasePromptWithParser
 from ragbits.core.types import NOT_GIVEN, NotGiven
 from ragbits.core.utils.config_handling import ObjectConstructionConfig, import_by_path
 from ragbits.document_search.retrieval.rephrasers.base import QueryRephraser, QueryRephraserOptions
@@ -116,6 +117,21 @@ class LLMQueryRephraser(QueryRephraser[LLMQueryRephraserOptions[LLMClientOptions
         llm_options = merged_options.llm_options or None
         prompt = self._prompt(LLMQueryRephraserPromptInput(query=query, n=merged_options.n or None))
         return await self._llm.generate(prompt, options=llm_options)
+
+    @traceable
+    async def rephrase_batch(
+        self,
+        queries: Sequence[str],
+        options: LLMQueryRephraserOptions[LLMClientOptionsT] | None = None,
+    ) -> Sequence[Iterable[str]]:
+        """Send one list of prompts to the LLM and keep the responses grouped by query."""
+        if not queries:
+            return []
+        merged_options = (self.default_options | options) if options else self.default_options
+        prompts: list[BasePrompt | BasePromptWithParser[list[str]]] = [
+            self._prompt(LLMQueryRephraserPromptInput(query=query, n=merged_options.n or None)) for query in queries
+        ]
+        return await self._llm.generate(prompts, options=merged_options.llm_options or None)
 
     @classmethod
     def from_config(cls, config: dict) -> Self:

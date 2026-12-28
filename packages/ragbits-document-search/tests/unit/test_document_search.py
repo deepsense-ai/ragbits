@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ragbits.core.embeddings.dense import NoopEmbedder
+from ragbits.core.llms.mock import MockLLM, MockLLMOptions
 from ragbits.core.sources.gcs import GCSSource
 from ragbits.core.sources.local import LocalFileSource
 from ragbits.core.vector_stores.base import VectorStoreOptions, VectorStoreResult
@@ -24,6 +25,7 @@ from ragbits.document_search.ingestion.parsers import DocumentParser
 from ragbits.document_search.ingestion.parsers.base import TextDocumentParser
 from ragbits.document_search.ingestion.parsers.router import DocumentParserRouter
 from ragbits.document_search.ingestion.strategies.batched import BatchedIngestStrategy
+from ragbits.document_search.retrieval.rephrasers.llm import LLMQueryRephraser, LLMQueryRephraserOptions
 
 CONFIG = {
     "vector_store": {
@@ -519,3 +521,71 @@ async def test_document_search_ingest_from_huggingface_uri_basic():
             assert len(results) == 1
             assert isinstance(results[0], TextElement)
             assert results[0].content == "HuggingFace test content"
+
+
+async def test_search_batch_preserves_query_groups():
+    documents = {text: DocumentMeta.from_literal(text) for text in ("one", "two")}
+
+    async def retrieve(text: str, options: VectorStoreOptions) -> list[VectorStoreResult]:
+        assert options.k == 1
+        if text == "missing":
+            return []
+        element = TextElement(content=text, document_meta=documents[text])
+        return [VectorStoreResult(entry=element.to_vector_db_entry(), vector=[1.0], score=0.8)]
+
+    store = AsyncMock()
+    store.retrieve.side_effect = retrieve
+    search: DocumentSearch = DocumentSearch(vector_store=store, parser_router=mock.Mock())
+    options: DocumentSearchOptions = DocumentSearchOptions(vector_store_options=VectorStoreOptions(k=1))
+    queries = ["one", "missing", "two", "one"]
+    groups = await search.search_batch(queries, options, batch_size=2)
+
+    assert [[item.text_representation for item in group] for group in groups] == [["one"], [], ["two"], ["one"]]
+    assert groups == [await search.search(query, options) for query in queries]
+
+
+async def test_search_batch_groups_llm_prompts():
+    llm = MockLLM()
+    store = AsyncMock()
+    store.retrieve.return_value = []
+    search: DocumentSearch = DocumentSearch(
+        vector_store=store, query_rephraser=LLMQueryRephraser(llm), parser_router=mock.Mock()
+    )
+    options: DocumentSearchOptions = DocumentSearchOptions(
+        query_rephraser_options=LLMQueryRephraserOptions(n=2, llm_options=MockLLMOptions(response="a\nb"))
+    )
+    with mock.patch.object(llm, "generate", wraps=llm.generate) as generate:
+        assert await search.search_batch(["one", "two", "three"], options, batch_size=2) == [[], [], []]
+        assert [len(call.args[0]) for call in generate.await_args_list] == [2, 1]
+    assert [call.args[0] for call in store.retrieve.await_args_list] == ["a", "b"] * 3
+    assert [chat[-1]["content"] for chat in llm.calls] == ["Query: one", "Query: two", "Query: three"]
+
+
+async def test_search_batch_empty_and_invalid_input():
+    store = AsyncMock()
+    search: DocumentSearch = DocumentSearch(vector_store=store, parser_router=mock.Mock())
+    assert await search.search_batch([]) == []
+    with pytest.raises(ValueError, match="batch_size"):
+        await search.search_batch(["one"], batch_size=0)
+    with pytest.raises(TypeError, match="queries"):
+        await search.search_batch("one")
+    store.retrieve.assert_not_awaited()
+
+
+async def test_search_batch_stops_on_failure():
+    store = AsyncMock()
+    store.retrieve.side_effect = [[], RuntimeError("unavailable")]
+    search: DocumentSearch = DocumentSearch(vector_store=store, parser_router=mock.Mock())
+    with pytest.raises(RuntimeError, match="unavailable"):
+        await search.search_batch(["one", "two", "three"], batch_size=2)
+    assert [call.args[0] for call in store.retrieve.await_args_list] == ["one", "two"]
+
+
+async def test_search_batch_rejects_incomplete_rephrasing():
+    store = AsyncMock()
+    rephraser = AsyncMock()
+    rephraser.rephrase_batch.return_value = [["one"]]
+    search: DocumentSearch = DocumentSearch(vector_store=store, query_rephraser=rephraser, parser_router=mock.Mock())
+    with pytest.raises(ValueError, match="rephrased"):
+        await search.search_batch(["one", "two"])
+    store.retrieve.assert_not_awaited()

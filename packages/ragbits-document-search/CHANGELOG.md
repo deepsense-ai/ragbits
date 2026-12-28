@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Run local Unstructured partitioning in a worker thread so ingestion no longer blocks the event loop (#741)
+- Add `DocumentSearch.search_batch` to group LLM rephrasing requests and return ordered results for multiple questions (#130).
 
 ## 1.6.2 (2026-03-26)
 
