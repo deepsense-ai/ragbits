@@ -67,19 +67,19 @@ class LiteLLMReranker(Reranker[LiteLLMRerankerOptions]):
         flat_elements = list(chain.from_iterable(elements))
         documents = [element.text_representation or "" for element in flat_elements]
 
+        top_n = merged_options.top_n
+        if isinstance(top_n, int) and top_n <= 0:
+            return []
+
         response = await litellm.arerank(
             model=self.model,
             query=query,
             documents=documents,
-            top_n=merged_options.top_n or None,
+            top_n=top_n or None,
             max_chunks_per_doc=merged_options.max_chunks_per_doc or None,
         )
 
-        results = []
-        for result in response.results:
-            if not merged_options.score_threshold or result["relevance_score"] >= merged_options.score_threshold:
-                if merged_options.override_score:
-                    flat_elements[result["index"]].score = result["relevance_score"]
-                results.append(flat_elements[result["index"]])
-
-        return results
+        return self._select(
+            ((flat_elements[result["index"]], result["relevance_score"]) for result in response.results),
+            merged_options,
+        )

@@ -402,6 +402,16 @@ async def test_remove(mock_weaviate_store: WeaviateVectorStore):
 
 
 @pytest.mark.asyncio
+async def test_list_limit_zero_returns_empty(mock_weaviate_store: WeaviateVectorStore):
+    mock_weaviate_store._client.collections.exists.return_value = True  # type: ignore
+    collection = mock_weaviate_store._client.collections.get.return_value  # type: ignore
+    collection.aggregate.over_all.return_value.total_count = 2
+    collection.query.fetch_objects.return_value.objects = []
+
+    assert await mock_weaviate_store.list(limit=0) == []
+    collection.query.fetch_objects.assert_not_called()
+
+
 async def test_list_no_filtering(mock_weaviate_store: WeaviateVectorStore):
     mock_weaviate_store._client.collections.exists.return_value = True  # type: ignore
     mock_weaviate_store._client.collections.get.return_value.aggregate.over_all.return_value.total_count = 2  # type: ignore

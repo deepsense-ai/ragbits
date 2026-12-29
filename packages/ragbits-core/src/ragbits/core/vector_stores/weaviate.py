@@ -398,7 +398,11 @@ class WeaviateVectorStore(VectorStoreWithEmbedder[WeaviateVectorStoreOptions]):
 
                 index = self._client.collections.get(self._index_name)
 
-                limit = limit or (await index.aggregate.over_all(total_count=True)).total_count
+                if limit == 0:
+                    return []
+
+                if limit is None:
+                    limit = (await index.aggregate.over_all(total_count=True)).total_count
                 limit = max(1, limit) if limit is not None else None
 
                 filters = self._create_weaviate_filter(where, self._separator) if where else None

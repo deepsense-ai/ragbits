@@ -342,7 +342,11 @@ class QdrantVectorStore(VectorStoreWithEmbedder[VectorStoreOptions]):
             if not collection_exists:
                 return []
 
-            limit = limit or (await self._client.count(collection_name=self._index_name)).count
+            if limit == 0:
+                return []
+
+            if limit is None:
+                limit = (await self._client.count(collection_name=self._index_name)).count
             limit = max(1, limit)
 
             qdrant_filter = self._create_qdrant_filter(where) if where else None

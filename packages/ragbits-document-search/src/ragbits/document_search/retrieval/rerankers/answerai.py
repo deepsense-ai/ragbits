@@ -67,16 +67,12 @@ class AnswerAIReranker(Reranker[RerankerOptions]):
                 query=query,
                 docs=documents,
             )
-            if merged_options.top_n:
-                response = response.top_k(merged_options.top_n)
+            top_n = merged_options.top_n
+            if isinstance(top_n, int) and top_n > 0:
+                response = response.top_k(top_n)
 
-            results = []
-            for result in response:
-                if not merged_options.score_threshold or result.score >= merged_options.score_threshold:
-                    if merged_options.override_score:
-                        flat_elements[result.document.doc_id].score = result.score
-                    results.append(flat_elements[result.document.doc_id])
-
-            outputs.results = results
+            outputs.results = self._select(
+                ((flat_elements[result.document.doc_id], result.score) for result in response), merged_options
+            )
 
         return outputs.results

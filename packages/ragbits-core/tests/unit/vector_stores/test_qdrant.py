@@ -304,6 +304,14 @@ async def test_list(mock_qdrant_store: QdrantVectorStore) -> None:
         assert entry.text == f"test_key {i + 1}"
 
 
+async def test_list_limit_zero_returns_empty(mock_qdrant_store: QdrantVectorStore) -> None:
+    mock_qdrant_store._client.collection_exists.return_value = True  # type: ignore
+    mock_qdrant_store._client.count.return_value = models.CountResult(count=2)  # type: ignore
+
+    assert await mock_qdrant_store.list(limit=0) == []
+    mock_qdrant_store._client.query_points.assert_not_called()  # type: ignore
+
+
 def test_create_qdrant_filter() -> None:
     where = {"a": "A", "b": 3, "c": True}
     qdrant_filter = QdrantVectorStore._create_qdrant_filter(where)  # type: ignore

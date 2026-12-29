@@ -154,6 +154,20 @@ async def test_vector_store_list(
         assert result.image_bytes == expected.image_bytes
 
 
+async def test_vector_store_list_limit(
+    text_vector_store: VectorStoreWithDenseEmbedder,
+    vector_store_entries: list[VectorStoreEntry],
+) -> None:
+    test_vector_store_entries = copy.deepcopy(vector_store_entries)
+    if isinstance(text_vector_store, WeaviateVectorStore):
+        test_vector_store_entries[0].metadata["some_list"] = test_vector_store_entries[0].metadata["some_list"][0]
+    await text_vector_store.store(test_vector_store_entries)
+
+    assert len(await text_vector_store.list(limit=None)) == 2
+    assert len(await text_vector_store.list(limit=1)) == 1
+    assert await text_vector_store.list(limit=0) == []
+
+
 async def test_vector_store_remove(
     vector_store: VectorStoreWithDenseEmbedder,
     vector_store_entries: list[VectorStoreEntry],
