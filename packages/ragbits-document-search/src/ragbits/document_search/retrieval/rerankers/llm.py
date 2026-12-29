@@ -137,17 +137,7 @@ class LLMReranker(Reranker[LLMRerankerOptions]):
         scored_elements = list(zip(flat_elements, scores, strict=True))
         scored_elements.sort(key=lambda x: x[1], reverse=True)
 
-        top_n = merged_options.top_n
-        top_n_limit = top_n if isinstance(top_n, int) and not isinstance(top_n, bool) else None
-        threshold = merged_options.score_threshold
-        has_threshold = isinstance(threshold, int | float) and not isinstance(threshold, bool)
-        results = []
-        for element, score in scored_elements[:top_n_limit]:
-            if not has_threshold or score >= threshold:
-                if merged_options.override_score:
-                    element.score = score
-                results.append(element)
-        return results
+        return self._select(scored_elements, merged_options)
 
     async def _score_elements(
         self,

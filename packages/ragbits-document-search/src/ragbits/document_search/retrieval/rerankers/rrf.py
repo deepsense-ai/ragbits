@@ -46,10 +46,12 @@ class ReciprocalRankFusionReranker(Reranker[RerankerOptions]):
         Returns:
             The reranked elements.
         """
-        if len(elements) == 1:
-            return elements[0]
-
         merged_options = (self.default_options | options) if options else self.default_options
+
+        if len(elements) == 1:
+            # Nothing is fused, so elements keep their original scores, which score_threshold does not apply to.
+            top_n_only = merged_options.model_copy(update={"score_threshold": None, "override_score": False})
+            return self._select(((element, element.score or 0.0) for element in elements[0]), top_n_only)
 
         scores: dict[str, float] = defaultdict(float)
         elements_map: dict[str, Element] = {}
@@ -63,15 +65,4 @@ class ReciprocalRankFusionReranker(Reranker[RerankerOptions]):
 
         sorted_scores = sorted(scores.items(), key=lambda x: x[1], reverse=True)
 
-        results = []
-        top_n = merged_options.top_n
-        top_n_limit = top_n if isinstance(top_n, int) and not isinstance(top_n, bool) else None
-        threshold = merged_options.score_threshold
-        has_threshold = isinstance(threshold, int | float) and not isinstance(threshold, bool)
-        for element_id, score in sorted_scores[:top_n_limit]:
-            if not has_threshold or score >= threshold:
-                if merged_options.override_score:
-                    elements_map[element_id].score = score
-                results.append(elements_map[element_id])
-
-        return results
+        return self._select(((elements_map[key], score) for key, score in sorted_scores), merged_options)

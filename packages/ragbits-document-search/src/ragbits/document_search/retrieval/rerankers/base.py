@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import ClassVar, TypeVar
 
 from ragbits.core.options import Options
@@ -54,3 +54,29 @@ class Reranker(ConfigurableComponent[RerankerOptionsT], ABC):
         Returns:
             The reranked elements.
         """
+
+    @staticmethod
+    def _select(scored_elements: Iterable[tuple[Element, float]], options: RerankerOptions) -> list[Element]:
+        """
+        Apply `top_n`, `score_threshold` and `override_score` to already scored elements.
+
+        Args:
+            scored_elements: Pairs of an element and its new score, sorted from the most to the least relevant.
+            options: The merged reranker options. None and NOT_GIVEN mean no limit, 0 is a regular value.
+
+        Returns:
+            The selected elements, in the same order.
+        """
+        top_n = max(0, options.top_n) if isinstance(options.top_n, int) else None
+        score_threshold = options.score_threshold if isinstance(options.score_threshold, int | float) else None
+
+        result = []
+        for element, score in list(scored_elements)[:top_n]:
+            if score_threshold is not None and score_threshold > score:
+                continue
+            if options.override_score:
+                element.score = score
+
+            result.append(element)
+
+        return result
