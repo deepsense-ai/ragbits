@@ -971,11 +971,12 @@ class Agent(
                 return cast(Prompt[PromptInputT, PromptOutputT], prompt_cls(input))
 
         if isinstance(self.prompt, type) and issubclass(self.prompt, Prompt):
+            prompt_type = cast(type[Prompt[PromptInputT, PromptOutputT]], self.prompt)
             if self.keep_history:
-                self.prompt = self.prompt(input, curr_history)
+                self.prompt = prompt_type(input, curr_history)
                 return self.prompt
             else:
-                return self.prompt(input)
+                return prompt_type(input)
 
         return None
 
@@ -987,7 +988,7 @@ class Agent(
             return new_prompt
 
         if isinstance(self.prompt, Prompt):
-            self.prompt.add_user_message(input)
+            self.prompt.add_user_message(input)  # type: ignore[attr-defined]
             return self.prompt
 
         if isinstance(self.prompt, str) and isinstance(input, str):

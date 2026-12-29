@@ -233,8 +233,8 @@ class LiteLLM(LLM[LiteLLMOptions], LazyLiteLLM):
             result["tool_calls"] = (
                 [
                     {
-                        "name": tool_call.function.name,
-                        "arguments": tool_call.function.arguments,
+                        "name": tool_call.function.name,  # type: ignore[union-attr]
+                        "arguments": tool_call.function.arguments,  # type: ignore[union-attr]
                         "type": tool_call.type,
                         "id": tool_call.id,
                     }
@@ -247,11 +247,12 @@ class LiteLLM(LLM[LiteLLMOptions], LazyLiteLLM):
             if options.logprobs:
                 result["logprobs"] = response.choices[0].logprobs["content"]  # type: ignore
 
-            if response.usage:  # type: ignore
+            # newer LiteLLM versions leave the attribute out when the provider reports no usage
+            if usage := getattr(response, "usage", None):
                 result["usage"] = {
-                    "completion_tokens": response.usage.completion_tokens,  # type: ignore
-                    "prompt_tokens": response.usage.prompt_tokens,  # type: ignore
-                    "total_tokens": response.usage.total_tokens,  # type: ignore
+                    "completion_tokens": usage.completion_tokens,
+                    "prompt_tokens": usage.prompt_tokens,
+                    "total_tokens": usage.total_tokens,
                 }
 
             results.append(result)
@@ -356,8 +357,8 @@ class LiteLLM(LLM[LiteLLMOptions], LazyLiteLLM):
                             and tool_call_chunk.type != tool_calls[tool_call_chunk.index]["type"]
                             else ""
                         )
-                        tool_calls[tool_call_chunk.index]["name"] += tool_call_chunk.function.name or ""
-                        tool_calls[tool_call_chunk.index]["arguments"] += tool_call_chunk.function.arguments or ""
+                        tool_calls[tool_call_chunk.index]["name"] += tool_call_chunk.function.name or ""  # type: ignore[union-attr]
+                        tool_calls[tool_call_chunk.index]["arguments"] += tool_call_chunk.function.arguments or ""  # type: ignore[union-attr]
 
                 if usage := getattr(item, "usage", None):
                     provider_calculated_usage = usage
@@ -614,7 +615,7 @@ class LiteLLM(LLM[LiteLLMOptions], LazyLiteLLM):
         return super().from_config(config)
 
     def __reduce__(self) -> tuple[Callable, tuple]:
-        config = {
+        config: dict[str, Any] = {
             "model_name": self.model_name,
             "default_options": self.default_options.dict(),
             "api_base": self.api_base,

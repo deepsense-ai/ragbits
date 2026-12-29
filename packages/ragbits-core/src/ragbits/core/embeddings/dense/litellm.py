@@ -124,7 +124,7 @@ class LiteLLMEmbedder(DenseEmbedder[LiteLLMEmbedderOptions], LazyLiteLLM):
             try:
                 entrypoint = self.router or self._litellm
                 response = await entrypoint.aembedding(
-                    input=data,
+                    input=data,  # type: ignore[arg-type]
                     model=self.model_name,
                     api_base=self.api_base,
                     api_key=self.api_key,
