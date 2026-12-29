@@ -1,6 +1,6 @@
 [project]
 name = "ragbits"
-version = "1.7.0.dev202612200207"
+version = "1.7.0.dev202612280209"
 description = "Building blocks for rapid development of GenAI applications"
 dynamic = ["readme"]
 requires-python = ">=3.10"
@@ -31,7 +31,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-dependencies = ["ragbits-agents==1.7.0.dev202612200207","ragbits-document-search==1.7.0.dev202612200207", "ragbits-cli==1.7.0.dev202612200207", "ragbits-evaluate==1.7.0.dev202612200207", "ragbits-guardrails==1.7.0.dev202612200207", "ragbits-chat==1.7.0.dev202612200207", "ragbits-core==1.7.0.dev202612200207"]
+dependencies = ["ragbits-agents==1.7.0.dev202612280209","ragbits-document-search==1.7.0.dev202612280209", "ragbits-cli==1.7.0.dev202612280209", "ragbits-evaluate==1.7.0.dev202612280209", "ragbits-guardrails==1.7.0.dev202612280209", "ragbits-chat==1.7.0.dev202612280209", "ragbits-core==1.7.0.dev202612280209"]
 
 [project.urls]
 "Homepage" = "https://github.com/deepsense-ai/ragbits"
@@ -41,80 +41,80 @@ dependencies = ["ragbits-agents==1.7.0.dev202612200207","ragbits-document-search
 
 [project.optional-dependencies]
 openai = [
-    "ragbits-guardrails[openai]==1.7.0.dev202612200207",
-    "ragbits-agents[openai]==1.7.0.dev202612200207",
+    "ragbits-guardrails[openai]==1.7.0.dev202612280209",
+    "ragbits-agents[openai]==1.7.0.dev202612280209",
 ]
 chroma = [
-    "ragbits-core[chroma]==1.7.0.dev202612200207",
+    "ragbits-core[chroma]==1.7.0.dev202612280209",
 ]
 local = [
-    "ragbits-core[local]==1.7.0.dev202612200207",
+    "ragbits-core[local]==1.7.0.dev202612280209",
 ]
 fastembed = [
-    "ragbits-core[fastembed]==1.7.0.dev202612200207",
+    "ragbits-core[fastembed]==1.7.0.dev202612280209",
 ]
 promptfoo = [
-    "ragbits-core[promptfoo]==1.7.0.dev202612200207",
+    "ragbits-core[promptfoo]==1.7.0.dev202612280209",
 ]
 otel = [
-    "ragbits-core[otel]==1.7.0.dev202612200207",
+    "ragbits-core[otel]==1.7.0.dev202612280209",
 ]
 logfire = [
-    "ragbits-core[logfire]==1.7.0.dev202612200207",
+    "ragbits-core[logfire]==1.7.0.dev202612280209",
 ]
 qdrant = [
-    "ragbits-core[qdrant]==1.7.0.dev202612200207",
+    "ragbits-core[qdrant]==1.7.0.dev202612280209",
 ]
 pgvector = [
-    "ragbits-core[pgvector]==1.7.0.dev202612200207",
+    "ragbits-core[pgvector]==1.7.0.dev202612280209",
 ]
 fastembed-gpu = [
-    "ragbits-core[fastembed-gpu]==1.7.0.dev202612200207",
+    "ragbits-core[fastembed-gpu]==1.7.0.dev202612280209",
 ]
 azure = [
-    "ragbits-core[azure]==1.7.0.dev202612200207",
+    "ragbits-core[azure]==1.7.0.dev202612280209",
 ]
 gcs = [
-    "ragbits-core[gcs]==1.7.0.dev202612200207",
+    "ragbits-core[gcs]==1.7.0.dev202612280209",
 ]
 hf = [
-    "ragbits-core[hf]==1.7.0.dev202612200207",
+    "ragbits-core[hf]==1.7.0.dev202612280209",
 ]
 s3 = [
-    "ragbits-core[s3]==1.7.0.dev202612200207",
+    "ragbits-core[s3]==1.7.0.dev202612280209",
 ]
 google_drive = [
-    "ragbits-core[google_drive]==1.7.0.dev202612200207",
+    "ragbits-core[google_drive]==1.7.0.dev202612280209",
 ]
 weaviate = [
-    "ragbits-core[weaviate]==1.7.0.dev202612200207",
+    "ragbits-core[weaviate]==1.7.0.dev202612280209",
 ]
 agents = [
-    "ragbits-evaluate[agents]==1.7.0.dev202612200207",
+    "ragbits-evaluate[agents]==1.7.0.dev202612280209",
 ]
 document-search = [
-    "ragbits-evaluate[document-search]==1.7.0.dev202612200207",
+    "ragbits-evaluate[document-search]==1.7.0.dev202612280209",
 ]
 relari = [
-    "ragbits-evaluate[relari]==1.7.0.dev202612200207",
+    "ragbits-evaluate[relari]==1.7.0.dev202612280209",
 ]
 a2a = [
-    "ragbits-agents[a2a]==1.7.0.dev202612200207",
+    "ragbits-agents[a2a]==1.7.0.dev202612280209",
 ]
 mcp = [
-    "ragbits-agents[mcp]==1.7.0.dev202612200207",
+    "ragbits-agents[mcp]==1.7.0.dev202612280209",
 ]
 cli = [
-    "ragbits-agents[cli]==1.7.0.dev202612200207",
+    "ragbits-agents[cli]==1.7.0.dev202612280209",
 ]
 unstructured = [
-    "ragbits-document-search[unstructured]==1.7.0.dev202612200207",
+    "ragbits-document-search[unstructured]==1.7.0.dev202612280209",
 ]
 ray = [
-    "ragbits-document-search[ray]==1.7.0.dev202612200207",
+    "ragbits-document-search[ray]==1.7.0.dev202612280209",
 ]
 sql = [
-    "ragbits-chat[sql]==1.7.0.dev202612200207",
+    "ragbits-chat[sql]==1.7.0.dev202612280209",
 ]
 
 [build-system]

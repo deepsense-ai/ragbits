@@ -1,4 +1,6 @@
 import asyncio
+import os
+import sys
 from collections.abc import Iterable
 
 from ragbits.core.sources.base import Source
@@ -12,6 +14,29 @@ from ragbits.document_search.ingestion.strategies.base import (
     IngestExecutionResult,
 )
 from ragbits.document_search.ingestion.strategies.batched import BatchedIngestStrategy, IngestTaskResult
+
+
+def _init_local_ray_under_uv_run() -> None:
+    """
+    Start a local Ray instance whose workers use the environment of the current process.
+
+    When the current process was started with `uv run`, Ray starts its workers with `uv run` too, in a copy of the
+    working directory. There uv creates a new environment, which has only what the command line asks for: nothing with
+    `--no-sync`, and no extras that were installed by an earlier `uv sync`. Workers then fail to import Ray, and Ray
+    waits for them forever. Nothing is done if Ray is already initialized or would connect to an existing cluster, as
+    its other machines may not have the environment of the current process.
+    """
+    import ray
+    from ray._private.utils import read_ray_address
+
+    # uv sets the UV variable for the commands it runs, `ray start` stores the address that `ray.init` uses by default
+    if ray.is_initialized() or "UV" not in os.environ or os.environ.get("RAY_ADDRESS") or read_ray_address():
+        return
+
+    ray.init(
+        runtime_env={"env_vars": {"UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_NO_SYNC": "1"}},
+        ignore_reinit_error=True,
+    )
 
 
 class RayDistributedIngestStrategy(BatchedIngestStrategy):
@@ -79,6 +104,8 @@ class RayDistributedIngestStrategy(BatchedIngestStrategy):
             The ingest execution result.
         """
         import ray
+
+        _init_local_ray_under_uv_run()
 
         # Parse documents
         parse_results = ray.data.from_items(list(documents)).map_batches(

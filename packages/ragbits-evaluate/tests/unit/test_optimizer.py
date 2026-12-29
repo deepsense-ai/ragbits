@@ -122,3 +122,65 @@ def test_optimization_from_config() -> None:
         val = res[0]["evaluation_target"]["threshold"]
         assert val <= best_val
         best_val = val
+
+
+class FailingEvaluationPipeline(MockEvaluationPipeline):
+    async def __call__(self, data: Iterable[MockEvaluationData]) -> Iterable[MockEvaluationResult]:
+        raise RuntimeError("pipeline crashed")
+
+
+class FlakyEvaluationPipeline(MockEvaluationPipeline):
+    """Every second pipeline that is built crashes when called, the others work."""
+
+    built = 0
+
+    @classmethod
+    def from_config(cls, config: dict) -> "FlakyEvaluationPipeline":
+        cls.built += 1
+        pipeline = super().from_config(config)
+        pipeline.crashes = cls.built % 2 == 0  # type: ignore[attr-defined]
+        return pipeline  # type: ignore[return-value]
+
+    async def __call__(self, data: Iterable[MockEvaluationData]) -> Iterable[MockEvaluationResult]:
+        if self.crashes:  # type: ignore[attr-defined]
+            raise RuntimeError("pipeline crashed")
+        return await super().__call__(data)
+
+
+@pytest.mark.parametrize(
+    ("direction", "worst_score"),
+    [("maximize", -1e16), ("minimize", 1e16)],
+)
+def test_failed_trial_gets_worst_score(direction: str, worst_score: float) -> None:
+    pipeline_config = {"evaluation_target": {"threshold": {"optimize": True, "range": [5, 20]}}}
+    optimizer = Optimizer(direction=direction, n_trials=2, max_retries_for_trial=1)
+    with pytest.warns(UserWarning, match="Execution of the trial failed"):
+        results = optimizer.optimize(
+            pipeline_class=FailingEvaluationPipeline,
+            pipeline_config=pipeline_config,
+            dataloader=MockDataLoader(dataset_size=4),
+            metricset=MetricSet(*[MockMetric()]),
+        )
+
+    assert [score for _, score, _ in results] == [worst_score, worst_score]
+
+
+@pytest.mark.parametrize("direction", ["maximize", "minimize"])
+def test_failed_trials_are_ranked_after_successful_ones(direction: str) -> None:
+    FlakyEvaluationPipeline.built = 0
+    pipeline_config = {"evaluation_target": {"threshold": {"optimize": True, "range": [1, 20]}}}
+    optimizer = Optimizer(direction=direction, n_trials=4, max_retries_for_trial=1)
+    with pytest.warns(UserWarning, match="Execution of the trial failed"):
+        results = optimizer.optimize(
+            pipeline_class=FlakyEvaluationPipeline,
+            pipeline_config=pipeline_config,
+            dataloader=MockDataLoader(dataset_size=4),
+            metricset=MetricSet(*[MockMetric()]),
+        )
+
+    succeeded = [r for r in results if r[2] is not None]
+    failed = [r for r in results if r[2] is None]
+    assert len(succeeded) == 2
+    assert len(failed) == 2
+    assert results[:2] == succeeded
+    assert results[2:] == failed
