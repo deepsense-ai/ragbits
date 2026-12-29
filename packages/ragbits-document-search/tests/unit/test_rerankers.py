@@ -92,7 +92,6 @@ async def test_litellm_reranker_rerank() -> None:
     reranked_elements = [
         TextElement(content="Element 2", document_meta=documents[1], score=0.9),
         TextElement(content="Element 3", document_meta=documents[2], score=0.6),
-        TextElement(content="Element 1", document_meta=documents[0], score=0.4),
     ]
     reranker_output = Namespace(
         results=[

@@ -9,8 +9,8 @@ async def test_in_memory_list_limit_zero_returns_empty() -> None:
     store = InMemoryVectorStore(embedder=NoopEmbedder())
     await store.store(
         [
-            VectorStoreEntry(id=uuid4(), key="first", text="first", vector=[1.0, 0.0]),
-            VectorStoreEntry(id=uuid4(), key="second", text="second", vector=[0.0, 1.0]),
+            VectorStoreEntry(id=uuid4(), text="first"),
+            VectorStoreEntry(id=uuid4(), text="second"),
         ]
     )
 
