@@ -501,6 +501,33 @@ _Avoid_: built-in, system skill, global skill
 A skill one user imported, stored per `(tenant, user, name)`, private to its owner.
 _Avoid_: user skill, custom skill
 
+**Company skill**:
+A skill mirrored from one of the company's repositories for the whole tenant: a **core** one is
+everyone's, a **contrib** one is switched on per person.
+_Avoid_: shared skill, global skill
+
+**Marketplace**:
+The panel's tab of contrib company skills, and the version of a skill that is mirrored there.
+_Avoid_: store, registry, catalog
+
+**Copy**:
+A personal skill with the name of its owner's own company skill: the working copy of its next version.
+_Avoid_: draft, clone, fork (that takes a new name)
+
+**Fork**:
+A new personal skill under another name, made from a company or shipped skill.
+_Avoid_: copy (that keeps the name), duplicate
+
+**Sync state**:
+How a copy relates to the marketplace version: `in_sync`, `personal_ahead`, `marketplace_newer` or
+`both_changed`.
+_Avoid_: status (that is a submission's), diff
+
+**Submission**:
+A person's pull request that proposes a personal skill, or a new version of their company skill,
+with its review state. Submitting again while it is open updates it.
+_Avoid_: publication, request, proposal
+
 **Revision**:
 One immutable saved state of a personal skill — its files under one id in file storage and the
 row that names it; a save makes a new one, a turn reads exactly one.

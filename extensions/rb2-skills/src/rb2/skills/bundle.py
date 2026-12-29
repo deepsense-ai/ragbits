@@ -104,6 +104,13 @@ FENCED_SHELL_RE = re.compile(r"^```!\s*\n(?P<command>.*?)\n```[ \t]*$", re.MULTI
 _TRUE = frozenset({"yes", "on", "1", "true"})
 _FALSE = frozenset({"no", "off", "0", "false"})
 
+#: Where a skill works, as ``metadata.works_in`` spells it: in this app and other tools, only in
+#: this app, or only outside it. Kept in ``metadata`` so the bundle stays valid everywhere else.
+WORKS_IN: tuple[str, ...] = ("everywhere", "app_only", "outside_app")
+
+#: How many tags ``metadata.tags`` may hold.
+MAX_TAGS = 3
+
 #: How a skill may be invoked, derived from two booleans of the format (:func:`invocation_mode`).
 InvocationMode = Literal["both", "user", "agent", "neither"]
 
@@ -279,6 +286,20 @@ class SkillManifest:
         if text in _FALSE:
             return False
         raise SkillError(f"frontmatter `metadata.restricted` must be true or false, got {value!r}")
+
+    @property
+    def works_in(self) -> str | None:
+        """``metadata.works_in``, one of :data:`WORKS_IN`; ``None`` when absent or not one of them."""
+        value = self.metadata.get("works_in")
+        return value if value in WORKS_IN else None
+
+    @property
+    def tags(self) -> tuple[str, ...]:
+        """``metadata.tags``: one comma-separated string (``"Dev, Data"``); none when absent or not a string."""
+        value = self.metadata.get("tags")
+        if not isinstance(value, str):
+            return ()
+        return tuple(tag.strip() for tag in value.split(",") if tag.strip())
 
     @property
     def license(self) -> str | None:
@@ -508,6 +529,15 @@ def content_type_for(path: str) -> str:
     return "application/octet-stream"
 
 
+#: Media types besides ``text/*`` whose bytes are text.
+TEXT_TYPES = frozenset({"application/json", "application/yaml"})
+
+
+def is_text_type(content_type: str) -> bool:
+    """Whether a file of this media type is text: the page shows it and the editor writes it."""
+    return content_type.startswith("text/") or content_type in TEXT_TYPES
+
+
 def parse_bundle(name: str, files: Mapping[str, bytes], *, source: str | None = None) -> SkillBundle:
     """Parse one bundle — ``{relative path: bytes}`` with a ``SKILL.md`` — or raise :class:`SkillError`.
 
@@ -672,6 +702,25 @@ def read_zip(data: bytes) -> tuple[str | None, dict[str, bytes]]:
     raise SkillError(f"the zip has no {SKILL_FILE} at its root or inside one wrapping directory (members: {shown})")
 
 
+_NAME_LINE_RE = re.compile(r"^name[ \t]*:[^\r\n]*", re.MULTILINE)
+
+
+def rename_skill_md(skill_md: bytes, name: str) -> bytes:
+    """``SKILL.md`` with its frontmatter ``name`` set to ``name``, every other byte kept.
+
+    A file that declares no ``name`` is returned as it is: the bundle's name is its identity.
+    """
+    bom = b"\xef\xbb\xbf" if skill_md.startswith(b"\xef\xbb\xbf") else b""
+    text = skill_md[len(bom) :].decode("utf-8")
+    match = _FRONTMATTER_RE.match(text) if text.startswith("---") else None
+    if match is None or match.group("meta") is None:
+        return skill_md
+    value = name if yaml.safe_load(name) == name else f'"{name}"'
+    start, end = match.span("meta")
+    meta = _NAME_LINE_RE.sub(lambda _: f"name: {value}", text[start:end], count=1)
+    return bom + (text[:start] + meta + text[end:]).encode("utf-8")
+
+
 def bundle_files(bundle: SkillBundle) -> dict[str, bytes]:
     """The bundle as it arrived: ``SKILL.md`` verbatim plus every other file, in path order."""
     return {SKILL_FILE: bundle.skill_md, **{path: bundle.files[path] for path in sorted(bundle.files)}}
@@ -696,6 +745,7 @@ __all__ = [
     "MAX_LISTING_CHARS",
     "NAME_RE",
     "SKILL_FILE",
+    "TEXT_TYPES",
     "BundleFile",
     "InvocationMode",
     "SkillBundle",
@@ -705,8 +755,10 @@ __all__ = [
     "bundle_files",
     "content_type_for",
     "invocation_mode",
+    "is_text_type",
     "parse_bundle",
     "read_zip",
+    "rename_skill_md",
     "split_frontmatter",
     "unavailable_behaviours",
     "validate_name",

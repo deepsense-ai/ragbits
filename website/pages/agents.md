@@ -301,6 +301,24 @@ def export_itinerary(markdown: str) -> str:
 
 With `app.add_agent`, Pydantic AI and OpenAI Agents forward accepted files to the SDK automatically. In a custom handler, `user_input` stays text. `user_context.attachments` contains the new message’s file parts in order and is empty on a resume. Pydantic AI and OpenAI Agents expose `build_input(user_input, user_context)` for the SDK calls above. Use inline data or URLs for files. Provider-specific file IDs cannot be replayed and return `attachment_invalid`. The OpenAI helper accepts images and documents. Restrict the allowed MIME types to those your model supports. An agent served with `app.add_agent` refuses a file kind its SDK cannot receive before the file is stored: OpenAI Agents and Ragbits v1 take images and documents, LangGraph takes none. The refusal is `attachment_type_not_allowed`. A custom handler accepts every kind.
 
+A tool that looks documents up can name the ones an answer rests on with `rb2.cite_document(document_id, title, metadata=None)`. The tool runs before the model writes its answer, so there is no message id to give yet. The runtime holds each citation and attaches it to the next assistant message the turn starts, where it shows as a label under the answer.
+
+```python
+@agent.tool_plain
+def search_policies(query: str) -> str:
+    """Find the policy that answers the question."""
+    rb2.cite_document("refund-policy", "Refund policy", metadata={"page": 3})
+    return "Refunds are paid within fourteen days."
+```
+
+- Return the text the model should read. The citation is for the person reading the answer; the model never sees it.
+- A blank `document_id` or `title`, or `metadata` that JSON cannot represent, raises `ValueError` at the call. Keep the id stable for a document, such as a key from your store, and never use `hash()`, which changes between processes.
+- Outside a served turn, in a script or a test, the call logs a warning and returns `False`. The tool runs unchanged.
+- If the turn ends without another assistant message, the citation is dropped with a warning. It is never moved to a later answer.
+- An adapter that starts several assistant messages in one turn, such as LangGraph with one per node, attaches the citation to whichever message starts next.
+
+[Document sources under an answer](embed.html#document-sources-under-an-answer) covers what `metadata` may hold and how the widget opens a cited document.
+
 ## One agent, a handler per channel
 
 Register the default handler first. The second handler serves only Slack and shares the agent's framework, roster and conversations. Use `app.add_agent(slack_agent, name="helpdesk", channel="slack")` to serve another SDK object, or register a custom function that can request a different set of inputs. Add this call before `app.run()` once you have defined `handle_slack`.

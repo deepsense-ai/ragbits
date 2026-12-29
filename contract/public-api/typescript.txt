@@ -399,6 +399,7 @@ ShellSurfaceProps
 ShellSurfaces
 SlashCommand
 SurfaceKind
+ToastProvider
 WorkspaceItem
 WorkspaceItemProps
 WorkspacePortal
@@ -416,6 +417,7 @@ useFeatureAvailability
 useOpenRequest
 useOpenSurface
 useRequestScope
+useToast
 workspaceSlot
 
 [@ragbits/connections]
@@ -579,15 +581,23 @@ shareUrl
 suggestUsers
 
 [@ragbits/skills]
+CompanySkill
+DEFAULT_UI_TEXT
 EditorTarget
 InvocationMode
 PickerPlacement
+SkillClientRow
 SkillDetail
 SkillDocument
 SkillEditor
 SkillEditorProps
 SkillEditorState
 SkillFields
+SkillFile
+SkillNamespace
+SkillPage
+SkillPageProps
+SkillPageTarget
 SkillPicker
 SkillPickerProps
 SkillSummary
@@ -595,8 +605,11 @@ SkillsClient
 SkillsListing
 SkillsPanel
 SkillsPanelProps
+SkillsTab
+SkillsUiText
 UnavailableBehaviour
 bundleFromPicked
+clientCommand
 composeSkillMd
 default
 invocationText
@@ -605,6 +618,8 @@ readSkillMd
 skillTemplate
 slashCommandsOf
 suggestName
+tabLabel
+tabSubtitle
 writeSkillMd
 
 [channels/web/packages/agui-react/src/category.ts]
@@ -2349,6 +2364,17 @@ export declare function DocumentSourcePanel({ source, renderDocumentSource, shel
     onClose: () => void;
 }): import("react").JSX.Element;
 
+[channels/web/packages/chat/src/components/Toast.tsx]
+import { type ReactNode } from 'react';
+interface ToastApi {
+    notify: (text: string) => void;
+}
+export declare function useToast(): ToastApi;
+export declare function ToastProvider({ children }: {
+    children: ReactNode;
+}): import("react").JSX.Element;
+export {};
+
 [channels/web/packages/chat/src/extension/authedFetch.ts]
 import { ApiResponseError } from '@ragbits/agui';
 import type { ChatPluginUiContext } from '../plugins';
@@ -2415,10 +2441,11 @@ export interface ShellSurfaceProps {
     subtitle?: ReactNode;
     footer?: ReactNode;
     dismissable?: boolean;
+    size?: 'default' | 'wide';
     testId?: string;
     children: ReactNode;
 }
-export declare function ShellSurface({ shell, kind, id, open, onClose, title, subtitle, footer, dismissable, testId, children, }: ShellSurfaceProps): import("react").JSX.Element;
+export declare function ShellSurface({ shell, kind, id, open, onClose, title, subtitle, footer, dismissable, size, testId, children, }: ShellSurfaceProps): import("react").JSX.Element;
 
 [channels/web/packages/chat/src/extension/workspace.tsx]
 import type { ReactNode } from 'react';
@@ -2464,6 +2491,7 @@ export { hasChatPlugin, registerChatPlugin, SHARE_CONVERSATION_REQUEST, type Sha
 export * from './extension';
 export { useChatPluginContext } from './pluginContext';
 export { safeStorage } from './safeStorage';
+export { ToastProvider, useToast } from './components/Toast';
 
 [channels/web/packages/chat/src/pluginContext.tsx]
 import type { ChatPluginUiContext, SharedPluginContext } from './plugins';
@@ -3551,13 +3579,14 @@ export { leaveSharedConversation, parseSharesConfig, suggestUsers, type ShareApi
 
 [extensions/rb2-skills/src/rb2/skills/ui/src/SkillEditor.tsx]
 import { type ReactNode } from 'react';
-import { type SkillDetail, type SkillSummary } from './api';
+import { type SkillDetail, type SkillFile, type SkillSummary, type SkillsUiText } from './api';
 export type EditorTarget = {
     kind: 'new';
     seed?: string;
 } | {
     kind: 'edit';
     skill: SkillSummary;
+    focus?: 'name';
 } | {
     kind: 'view';
     skill: SkillSummary;
@@ -3565,21 +3594,103 @@ export type EditorTarget = {
 export interface SkillEditorState {
     name: string;
     text: string;
+    files?: Record<string, string | null>;
     saveable: boolean;
+    problem?: string | null;
+    dirty?: boolean;
+    discard?: () => void;
+    revision?: string | null;
 }
 export interface SkillEditorProps {
     target: EditorTarget;
     load: (skill: SkillSummary) => Promise<SkillDetail>;
     error: string | null;
     onStateChange: (state: SkillEditorState) => void;
+    loadFile?: (path: string) => Promise<SkillFile>;
+    nameLocked?: string | null;
     onCopy: (seed: string) => void;
+    ui?: SkillsUiText;
+    onExport?: (skill: SkillSummary) => Promise<void>;
+    onDelete?: (skill: SkillSummary) => Promise<void>;
+    busy?: boolean;
 }
-export declare function SkillEditor({ target, load, error, onStateChange, onCopy }: SkillEditorProps): import("react").JSX.Element;
+export declare function SkillEditor({ target, load, error, onStateChange, onCopy, loadFile, nameLocked, ui, onExport, onDelete, busy }: SkillEditorProps): import("react").JSX.Element;
 export declare function Chip({ children, tone, testId }: {
     children: ReactNode;
     tone?: 'alert';
     testId?: string;
 }): import("react").JSX.Element;
+
+[extensions/rb2-skills/src/rb2/skills/ui/src/SkillPage.tsx]
+import { type ReactNode } from 'react';
+import { ShellSurfaces } from '@ragbits/chat';
+import { type CompanySkill, type PublishCheck, type SkillDetail, type SkillFile, type SkillSummary, type SkillsUiText } from './api';
+import type { EditorTarget } from './SkillEditor';
+export type SkillNamespace = SkillSummary['namespace'];
+export interface SkillPageTarget {
+    namespace: SkillNamespace;
+    name: string;
+    from: 'marketplace' | 'core' | 'personal' | 'submissions';
+    view?: 'manage';
+}
+export interface SkillPageProps {
+    target: SkillPageTarget;
+    company: CompanySkill | null;
+    summary: SkillSummary | null;
+    personalNames: readonly string[];
+    marketplace?: CompanySkill | null;
+    copy?: SkillSummary | null;
+    shell?: ShellSurfaces;
+    publishing?: boolean;
+    newBlocked?: string | null;
+    ui: SkillsUiText;
+    busy: boolean;
+    load: (namespace: SkillNamespace, name: string) => Promise<SkillDetail>;
+    loadFile?: (namespace: SkillNamespace, name: string, path: string) => Promise<SkillFile>;
+    onSetAdded?: (skill: CompanySkill, added: boolean) => void;
+    onEdit?: (target: EditorTarget) => void;
+    onDelete?: (skill: SkillSummary) => Promise<boolean>;
+    onExport?: (namespace: SkillNamespace, name: string) => void;
+    onPull?: (name: string) => Promise<boolean>;
+    onSubmit?: (name: string) => void;
+    checkPublish?: (name: string) => Promise<PublishCheck>;
+    onFork?: (namespace: 'company' | 'shipped', name: string, newName: string) => Promise<void>;
+    onEditCompany?: (skill: CompanySkill) => void;
+    onSwitch?: (side: VersionSide) => void;
+}
+export declare const NO_COPY = "Nothing to show: you have no personal copy. Pull makes one.";
+export declare const NOT_IN_MARKETPLACE = "Nothing to show: it is not in the marketplace yet.";
+export declare function submitBlocked(summary: SkillSummary, marketplace: CompanySkill | null | undefined, publishing: boolean, check?: PublishCheck | null): string | null;
+export declare function Action({ label, ariaLabel, reason, onClick, busy, variant, danger, side, loading, testId, }: {
+    label: string;
+    ariaLabel: string;
+    reason?: string | null;
+    onClick: () => void;
+    busy: boolean;
+    loading?: boolean;
+    variant?: string;
+    danger?: boolean;
+    side?: 'above' | 'below';
+    testId: string;
+}): import("react").JSX.Element;
+export type VersionSide = 'company' | 'personal' | 'submission';
+export declare function VersionSwitch({ current, reasons, onSwitch }: {
+    current: VersionSide;
+    reasons: Partial<Record<VersionSide, string | null>>;
+    onSwitch?: (side: VersionSide) => void;
+}): import("react").JSX.Element;
+export declare function SkillHeader({ name, description, tags, pills, actions }: {
+    name: string;
+    description: string;
+    tags?: readonly string[];
+    pills?: ReactNode;
+    actions?: ReactNode;
+}): import("react").JSX.Element;
+export declare function PageGrid({ main, side }: {
+    main: ReactNode;
+    side: ReactNode;
+}): import("react").JSX.Element;
+export declare function SkillPage({ target, company, summary, personalNames, marketplace, copy, shell, publishing, newBlocked, ui, busy, load, loadFile, onSetAdded, onEdit, onDelete, onExport, onPull, onSubmit, checkPublish, onFork, onSwitch, }: SkillPageProps): import("react").JSX.Element;
 
 [extensions/rb2-skills/src/rb2/skills/ui/src/SkillPicker.tsx]
 import type { SlashCommand } from '@ragbits/chat';
@@ -3595,8 +3706,11 @@ export declare function slashCommandsOf(skills: readonly SkillSummary[]): SlashC
 export declare function SkillPicker({ skills, disabled, placement, onSend }: SkillPickerProps): import("react").JSX.Element | null;
 
 [extensions/rb2-skills/src/rb2/skills/ui/src/SkillsPanel.tsx]
-import { type CompanySkill, type SkillSummary, type SkillsListing } from './api';
+import { ShellSurfaces } from '@ragbits/chat';
+import { type CompanySkill, type PublishCheck, type SkillDetail, type SkillFile, type SkillSummary, type SkillsListing, type SkillsUiText, type Submission } from './api';
 import { type EditorTarget } from './SkillEditor';
+import { type SkillNamespace, type SkillPageTarget } from './SkillPage';
+export type SkillsTab = 'marketplace' | 'core' | 'personal' | 'submissions';
 export interface SkillsPanelProps {
     listing: SkillsListing | null;
     error: string | null;
@@ -3606,20 +3720,35 @@ export interface SkillsPanelProps {
         path: string;
         content_base64: string;
     }[]) => Promise<SkillSummary>;
-    onExport: (skill: SkillSummary) => Promise<void>;
-    onDelete: (skill: SkillSummary) => Promise<void>;
     onEdit?: (target: EditorTarget) => void;
+    onExport?: (skill: SkillSummary) => Promise<void>;
+    onDelete?: (skill: SkillSummary) => Promise<void>;
     publishing?: boolean;
     company?: CompanySkill[] | null;
+    companyFailed?: boolean;
     onShowCompany?: () => void;
-    onPublish?: (name: string, notes: string) => Promise<void>;
+    onPublish?: (name: string, notes: string) => Promise<Submission | void>;
+    onCheckPublish?: (name: string) => Promise<PublishCheck>;
     onEditCompany?: (skill: CompanySkill) => Promise<void>;
     onSetAdded?: (skill: CompanySkill, added: boolean) => Promise<void>;
+    tab?: SkillsTab;
+    onTabChange?: (tab: SkillsTab) => void;
+    ui?: SkillsUiText;
+    page?: SkillPageTarget | null;
+    onPageChange?: (page: SkillPageTarget | null) => void;
+    onLoadSkill?: (namespace: SkillNamespace, name: string) => Promise<SkillDetail>;
+    onLoadFile?: (namespace: SkillNamespace, name: string, path: string) => Promise<SkillFile>;
+    onExportSkill?: (namespace: SkillNamespace, name: string) => Promise<void>;
+    onPull?: (name: string) => Promise<void>;
+    onFork?: (namespace: 'company' | 'shipped', name: string, newName: string) => Promise<void>;
+    shell?: ShellSurfaces;
 }
-export declare function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, onExport, onDelete, onEdit, publishing, company, onShowCompany, onPublish, onEditCompany, onSetAdded }: SkillsPanelProps): import("react").JSX.Element;
+export declare const tabLabel: (tab: SkillsTab) => string;
+export declare function tabSubtitle(tab: SkillsTab, publishing: boolean, ui?: SkillsUiText): string;
+export declare function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, onEdit, onExport, onDelete, publishing, company, companyFailed, onShowCompany, onPublish, onCheckPublish, onEditCompany, onSetAdded, tab: shownTab, onTabChange, ui, page: shownPage, onPageChange, onLoadSkill, onLoadFile, onExportSkill, onPull, onFork, shell, }: SkillsPanelProps): import("react").JSX.Element;
 
 [extensions/rb2-skills/src/rb2/skills/ui/src/api.ts]
-import type { InvocationMode } from './frontmatter';
+import type { InvocationMode, WorksIn } from './frontmatter';
 export interface UnavailableBehaviour {
     kind: string;
     detail: string;
@@ -3631,12 +3760,24 @@ export interface BundleFile {
     size: number;
 }
 export interface Submission {
-    state: 'open' | 'changes_requested' | 'closed' | 'merged';
+    state: 'open' | 'changes_requested' | 'checks_failed' | 'closed' | 'merged';
     url: string;
     number: number;
-    kind: string;
+    kind: 'publish' | 'version' | 'remove';
     notes: string;
+    updated_at?: string | null;
 }
+export declare const OPEN_SUBMISSION_STATES: readonly Submission['state'][];
+export type PublishRefusal = 'publishing_off' | 'not_found' | 'runs_code' | 'nothing_to_submit' | 'name_taken' | 'in_review' | 'merged' | 'not_publishable';
+export type PublishRule = 'description_too_long' | 'underscore' | 'double_hyphen' | 'reserved_word';
+export interface PublishCheck {
+    kind: 'publish' | 'version' | null;
+    refusal: PublishRefusal | null;
+    reason: string | null;
+    rule?: PublishRule | null;
+    max_description_chars?: number | null;
+}
+export type AuthorStatus = 'published' | 'in_review' | 'changes_requested' | 'checks_failed' | 'not_accepted' | 'removal_in_review';
 export interface CompanySkill {
     name: string;
     description: string;
@@ -3646,7 +3787,32 @@ export interface CompanySkill {
     mine: boolean;
     draft: boolean;
     submission: Submission | null;
+    status: AuthorStatus;
+    commit: string;
+    synced_at: string | null;
+    updated_at?: string | null;
+    author: {
+        id: string | null;
+        display_name: string | null;
+    };
+    tags: string[] | null;
+    works_in?: WorksIn | null;
+    counts: {
+        votes: number | null;
+        installs: number | null;
+    } | null;
+    mode?: SkillSummary['mode'];
+    argument_hint?: string | null;
+    unavailable?: UnavailableBehaviour[];
+    files?: BundleFile[];
+    metadata?: Record<string, unknown>;
+    source_url?: string | null;
 }
+export interface CompanySkillsListing {
+    format: string;
+    skills: CompanySkill[];
+}
+export type SyncState = 'in_sync' | 'personal_ahead' | 'marketplace_newer' | 'both_changed';
 export interface SkillSummary {
     namespace: 'shipped' | 'personal' | 'company';
     name: string;
@@ -3661,17 +3827,31 @@ export interface SkillSummary {
     unavailable: UnavailableBehaviour[];
     files: BundleFile[];
     unknown_fields: string[];
+    tags?: string[];
+    works_in?: WorksIn | null;
     revision: string | null;
     revision_number?: number;
     updated_at?: string;
     source?: Record<string, unknown>;
     submission?: Submission | null;
+    sync?: SyncState | null;
+    base_version?: number | null;
 }
 export interface SkillDetail extends SkillSummary {
     body: string;
     skill_md: string | null;
     frontmatter: Record<string, unknown>;
 }
+export interface SkillFile {
+    path: string;
+    content_type: string;
+    size: number;
+    text: string;
+}
+export declare function renameRefusal(skill: SkillSummary, company: readonly CompanySkill[] | null): string | null;
+export declare const TEXT_FILE_ENDINGS: readonly [".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".csv", ".html", ".py", ".sh", ".js", ".ts"];
+export declare function newFileProblem(rawPath: string, taken: readonly string[]): string | null;
+export declare function isTextFile(file: BundleFile): boolean;
 export interface SkillsListing {
     format: string;
     skills: SkillSummary[];
@@ -3682,6 +3862,46 @@ export interface SkillsListing {
     };
 }
 export type PickerPlacement = 'above' | 'composer' | 'off';
+export type ClientNamespace = 'company' | 'shipped' | 'personal';
+export type SkillClientRow = {
+    label: string;
+    text: string;
+    namespaces: ClientNamespace[];
+} & ({
+    action: 'link';
+    url: string;
+} | {
+    action: 'command';
+    command: string;
+    marketplaces: Record<string, string>;
+} | {
+    action: 'export';
+} | {
+    action: 'soon';
+});
+export interface SkillsUiText {
+    app_name: string;
+    core_owner: string;
+    shipped_owner: string;
+    organization: string;
+    review_noun: string;
+    subtitles: Partial<Record<'marketplace' | 'core' | 'personal' | 'submissions', string>>;
+    source_label?: string;
+    clients?: SkillClientRow[];
+    on_off_note?: string;
+    tags?: string[];
+}
+export declare const DEFAULT_UI_TEXT: SkillsUiText & Required<Pick<SkillsUiText, 'source_label' | 'clients'>>;
+export declare function worksInOf(skill: {
+    works_in?: WorksIn | null;
+    unavailable?: UnavailableBehaviour[];
+}): WorksIn;
+export declare function worksInLabel(value: WorksIn, appName: string): string;
+export declare function isWebUrl(url: string): boolean;
+export declare function clientCommand(row: Extract<SkillClientRow, {
+    action: 'command';
+}>, name: string, tier: string): string | null;
+export declare function parseUiText(raw: unknown): SkillsUiText;
 export interface SkillsConfig {
     personal: boolean;
     publishing: boolean;
@@ -3692,6 +3912,7 @@ export interface SkillsConfig {
         max_bundle_bytes: number;
         max_bundle_files: number;
     } | null;
+    ui: SkillsUiText;
 }
 export declare function parseSkillsConfig(featureConfig: unknown): SkillsConfig | null;
 export interface UploadEntry {
@@ -3702,13 +3923,22 @@ export declare class SkillsClient {
     constructor(apiUrl: string, headers: Record<string, string> | undefined, onAuthError: () => void);
     list(): Promise<SkillsListing>;
     get(name: string, namespace?: SkillSummary['namespace']): Promise<SkillDetail>;
-    save(name: string, skillMd: string): Promise<SkillDetail>;
+    getFile(namespace: SkillSummary['namespace'], name: string, path: string): Promise<SkillFile>;
+    save(name: string, skillMd: string, changes?: {
+        files?: Record<string, string | null>;
+        newName?: string;
+        baseRevision?: string | null;
+        create?: boolean;
+    }): Promise<SkillDetail>;
     importZip(zipBase64: string, name?: string): Promise<SkillSummary>;
     importFiles(name: string, files: UploadEntry[]): Promise<SkillSummary>;
     exportZip(name: string): Promise<Blob>;
     listCompany(): Promise<CompanySkill[]>;
     publish(name: string, notes: string): Promise<Submission>;
+    checkPublish(name: string): Promise<PublishCheck>;
     editCompany(name: string): Promise<SkillSummary>;
+    pull(name: string): Promise<SkillSummary>;
+    fork(namespace: 'company' | 'shipped', name: string, newName: string): Promise<SkillSummary>;
     setAdded(name: string, added: boolean): Promise<void>;
     remove(name: string): Promise<void>;
 }
@@ -3726,18 +3956,26 @@ export declare function suggestName(raw: string): string;
 
 [extensions/rb2-skills/src/rb2/skills/ui/src/frontmatter.ts]
 export type InvocationMode = 'both' | 'user' | 'agent' | 'neither';
+export type WorksIn = 'everywhere' | 'app_only' | 'outside_app';
+export declare const WORKS_IN: readonly WorksIn[];
+export declare const MAX_TAGS = 3;
 export interface SkillFields {
     description: string;
     argumentHint: string;
     mode: InvocationMode;
+    worksIn: WorksIn | null;
+    tags: string[];
     body: string;
 }
 export interface SkillDocument {
     readonly head: readonly string[];
+    readonly lead: string;
     readonly fields: Readonly<SkillFields>;
 }
 export declare function readSkillMd(text: string): SkillDocument | null;
 export declare function writeSkillMd(document: SkillDocument, fields: SkillFields): string;
+export declare function frontmatterName(text: string): string | null;
+export declare function withFrontmatterName(text: string, name: string): string;
 
 [extensions/rb2-skills/src/rb2/skills/ui/src/index.tsx]
 import { type ChatPlugin } from '@ragbits/chat';
@@ -3745,11 +3983,13 @@ declare const plugin: ChatPlugin;
 export default plugin;
 export { SkillPicker, invocationText, slashCommandsOf } from './SkillPicker';
 export type { SkillPickerProps } from './SkillPicker';
-export { SkillsPanel } from './SkillsPanel';
-export type { SkillsPanelProps } from './SkillsPanel';
+export { SkillsPanel, tabLabel, tabSubtitle } from './SkillsPanel';
+export { SkillPage } from './SkillPage';
+export type { SkillNamespace, SkillPageProps, SkillPageTarget } from './SkillPage';
+export type { SkillsPanelProps, SkillsTab } from './SkillsPanel';
 export { SkillEditor } from './SkillEditor';
 export type { EditorTarget, SkillEditorProps, SkillEditorState } from './SkillEditor';
 export { readSkillMd, writeSkillMd } from './frontmatter';
 export type { InvocationMode, SkillDocument, SkillFields } from './frontmatter';
-export { bundleFromPicked, composeSkillMd, parseSkillsConfig, skillTemplate, SkillsClient, suggestName } from './api';
-export type { PickerPlacement, SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api';
+export { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, parseSkillsConfig, skillTemplate, SkillsClient, suggestName } from './api';
+export type { CompanySkill, PickerPlacement, SkillClientRow, SkillFile, SkillsUiText, SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api';

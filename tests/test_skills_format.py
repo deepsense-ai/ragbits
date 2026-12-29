@@ -23,7 +23,7 @@ from rb2.skills import (
     read_zip,
     write_zip,
 )
-from rb2.skills.bundle import SKILL_FILE, bundle_files, invocation_mode, split_frontmatter
+from rb2.skills.bundle import SKILL_FILE, bundle_files, invocation_mode, rename_skill_md, split_frontmatter
 from rb2.skills.catalog import SkillCatalog
 from rb2.skills.invocation import render_invocation
 from rb2.skills.loader import load_skills
@@ -318,3 +318,27 @@ def test_a_shipped_executable_bundle_loads_with_its_parts_reported_and_unrun(tmp
     assert {item.kind for item in executable.unavailable} >= {"shell-injection", "hooks", "scripts"}
     assert executable.body.count("touch") == 3  # verbatim in storage; neutralised only at render time
     assert list(sentinel.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("skill_md", "name", "renamed"),
+    [
+        (
+            b"---\nname: review\ndescription: D\n---\n\nBody\n",
+            "my-review",
+            b"---\nname: my-review\ndescription: D\n---\n\nBody\n",
+        ),
+        (b"---\ndescription: D\nname:  review # old\n---\nBody\n", "x", b"---\ndescription: D\nname: x\n---\nBody\n"),
+        (
+            b"\xef\xbb\xbf---\r\nname: review\r\n---\r\nBody\r\n",
+            "copy",
+            b"\xef\xbb\xbf---\r\nname: copy\r\n---\r\nBody\r\n",
+        ),
+        (b"---\nname: review\n---\n\nBody\n", "123", b'---\nname: "123"\n---\n\nBody\n'),
+        (b"---\ndescription: D\n---\n\nname: in the body\n", "x", b"---\ndescription: D\n---\n\nname: in the body\n"),
+        (b"Just a body\nname: review\n", "x", b"Just a body\nname: review\n"),
+    ],
+)
+def test_rename_sets_the_frontmatter_name_and_keeps_every_other_byte(skill_md: bytes, name: str, renamed: bytes):
+    assert rename_skill_md(skill_md, name) == renamed
+    assert parse_bundle(name, {SKILL_FILE: renamed}).name == name

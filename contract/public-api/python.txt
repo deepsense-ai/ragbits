@@ -175,6 +175,7 @@ class WebChannel(frontend_dir: 'Path | None' = None, ui: 'UIConfig' = <factory>)
 annotate_tool(*, title: 'str | None' = None, group: 'str | None' = None, read_only: 'bool | None' = None, destructive: 'bool | None' = None, idempotent: 'bool | None' = None, open_world: 'bool | None' = None, scope: 'str | None' = None) -> 'Callable[[_F], _F]'
 async annotations_card(epilogue: 'Epilogue') -> 'list[BaseEvent]'
 behind_feature_flag(extension: 'Extension | ExtensionSource', *, default: 'bool' = True) -> 'FeatureFlagged'
+cite_document(document_id: 'str', title: 'str', *, metadata: 'dict[str, Any] | None' = None) -> 'bool'
 create_app(*, discover_extensions: 'bool' = True) -> 'RagbitsApp'
 current_capabilities() -> 'Capability'
 current_context() -> 'UserContext | None'
@@ -2155,16 +2156,22 @@ simulations_router(service: 'SimulationService') -> 'APIRouter'
 
 [rb2.skills]
 BLOCK_KIND
-class CompanySkill(record: 'SkillRecord', tier: 'Tier', commit: 'str', author: 'str | None', version: 'int') -> None
+class CompanySkill(record: 'SkillRecord', tier: 'Tier', commit: 'str', author: 'str | None', version: 'int', synced_at: 'datetime | None' = None, url: 'str | None' = None, updated_at: 'datetime | None' = None) -> None
 class CompanySkills(service: 'SkillService') -> 'None'
   async add(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'None'
   async added_names(self, tenant_id: 'str', user_id: 'str') -> 'set[str]'
+  async authored(self, tenant_id: 'str', user_id: 'str') -> 'builtins.list[CompanySkill]'
   async export(self, tenant_id: 'str', name: 'str') -> 'dict[str, bytes] | None'
   async get(self, tenant_id: 'str', name: 'str') -> 'CompanySkill | None'
   async list(self, tenant_id: 'str') -> 'builtins.list[CompanySkill]'
   async remove(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'bool'
   async set_author(self, tenant_id: 'str', name: 'str', author: 'str') -> 'None'
   async sync(self, tenant_id: 'str', tier: 'Tier', commit: 'str', skills: 'Sequence[MirroredSkill]') -> 'SyncResult'
+class Copies(service: 'SkillService', company: 'CompanySkills') -> 'None'
+  async edit(self, tenant_id: 'str', user_id: 'str', name: 'str', *, replace: 'bool' = False) -> 'SkillRecord'
+  async fork_company(self, tenant_id: 'str', user_id: 'str', name: 'str', new_name: 'str') -> 'SkillRecord'
+  async fork_shipped(self, tenant_id: 'str', user_id: 'str', bundle: 'SkillBundle', new_name: 'str') -> 'SkillRecord'
+  async sync_states(self, tenant_id: 'str', user_id: 'str', records: 'Iterable[SkillRecord]') -> 'dict[str, Sync]'
 EXTENSION_ID
 FORMAT_VERSION
 INVOKED_BLOCK_KIND
@@ -2178,7 +2185,7 @@ MAX_BUNDLE_FILES
 MAX_DESCRIPTION_CHARS
 MAX_LISTING_CHARS
 MAX_PERSONAL_SKILLS
-class MirroredSkill(name: 'str', files: 'Mapping[str, bytes]', path: 'str') -> None
+class MirroredSkill(name: 'str', files: 'Mapping[str, bytes]', path: 'str', url: 'str | None' = None, updated_at: 'datetime | None' = None) -> None
 class NameTaken
 class NoSuchSkill
 class NotAuthor
@@ -2206,6 +2213,8 @@ class SkillCatalog(skills: 'tuple[ResolvedSkill, ...]' = ()) -> None
   property model_menu(self) -> 'tuple[ResolvedSkill, ...]'
   resolve(self, name: 'str') -> 'ResolvedSkill | None'
   property user_menu(self) -> 'tuple[ResolvedSkill, ...]'
+class SkillClient(label: 'str', text: 'str' = '', action: 'ClientAction' = 'soon', url: 'str | None' = None, command: 'str | None' = None, marketplaces: 'Mapping[str, str]' = <factory>, namespaces: 'tuple[ClientNamespace, ...]' = ('company', 'shipped', 'personal')) -> None
+  as_config(self) -> 'dict'
 class SkillError
 class SkillManifest(fields: 'Mapping[str, Any]' = <factory>) -> None
   property agent(self) -> 'str | None'
@@ -2227,26 +2236,30 @@ class SkillManifest(fields: 'Mapping[str, Any]' = <factory>) -> None
   property paths(self) -> 'tuple[str, ...]'
   property restricted(self) -> 'bool'
   property shell(self) -> 'str'
+  property tags(self) -> 'tuple[str, ...]'
   property unknown_fields(self) -> 'tuple[str, ...]'
   property user_invocable(self) -> 'bool'
   property when_to_use(self) -> 'str | None'
+  property works_in(self) -> 'str | None'
 class SkillMenu(tool_name: 'str', entries: 'tuple[tuple[str, str], ...]') -> None
 class SkillPublisher
   async propose(self, name: 'str', files: 'Mapping[str, bytes]', *, author: 'str', kind: 'SubmissionKind', notes: 'str', author_email: 'str | None' = None) -> 'PullRequest'
   async status(self, number: 'int') -> 'PullRequest'
 class SkillRecord(tenant_id: 'str', user_id: 'str', name: 'str', revision: 'str', revision_number: 'int', skill_md: 'str', description: 'str', body: 'str', mode: 'InvocationMode', unavailable: 'tuple[UnavailableBehaviour, ...]', files: 'tuple[BundleFile, ...]', source: 'Mapping[str, Any]', created_at: 'datetime', updated_at: 'datetime', manifest: 'SkillManifest' = <factory>) -> None
   file_ref(self, path: 'str') -> 'FileRef'
-class SkillService(db: 'Database', files: 'FileStorage', *, commands: 'frozenset[str]' = frozenset()) -> 'None'
+class SkillService(db: 'Database', files: 'FileStorage', *, commands: 'frozenset[str]' = frozenset(), tags: 'tuple[str, ...]' = ()) -> 'None'
   async delete(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'bool'
   async export_files(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'dict[str, bytes] | None'
   async export_zip(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'bytes | None'
   async get(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'SkillRecord | None'
-  async import_files(self, tenant_id: 'str', user_id: 'str', name: 'str', files: 'Mapping[str, bytes]', *, source: 'Mapping[str, Any] | None' = None, replace_existing: 'bool' = True) -> 'SkillRecord'
-  async import_zip(self, tenant_id: 'str', user_id: 'str', data: 'bytes', *, name: 'str | None' = None, source: 'Mapping[str, Any] | None' = None) -> 'SkillRecord'
+  async import_files(self, tenant_id: 'str', user_id: 'str', name: 'str', files: 'Mapping[str, bytes]', *, source: 'Mapping[str, Any] | None' = None, replace_existing: 'bool' = True, company_names: 'bool' = False, base_revision: 'str | None' = None) -> 'SkillRecord'
+  async import_zip(self, tenant_id: 'str', user_id: 'str', data: 'bytes', *, name: 'str | None' = None, source: 'Mapping[str, Any] | None' = None, company_names: 'bool' = False) -> 'SkillRecord'
   async list(self, tenant_id: 'str', user_id: 'str') -> 'builtins.list[SkillRecord]'
   async read_file(self, record: 'SkillRecord', path: 'str') -> 'bytes | None'
-  async save_bundle(self, tenant_id: 'str', user_id: 'str', bundle: 'SkillBundle', *, source: 'Mapping[str, Any] | None' = None, replace_existing: 'bool' = True) -> 'SkillRecord'
-  async write_skill_md(self, tenant_id: 'str', user_id: 'str', name: 'str', skill_md: 'bytes', *, source: 'Mapping[str, Any] | None' = None) -> 'SkillRecord'
+  async refuse_company_name(self, tenant_id: 'str', user_id: 'str', name: 'str', *, allow_own: 'bool' = True) -> 'None'
+  async rename(self, tenant_id: 'str', user_id: 'str', name: 'str', new_name: 'str') -> 'SkillRecord'
+  async save_bundle(self, tenant_id: 'str', user_id: 'str', bundle: 'SkillBundle', *, source: 'Mapping[str, Any] | None' = None, replace_existing: 'bool' = True, base_revision: 'str | None' = None) -> 'SkillRecord'
+  async write_skill_md(self, tenant_id: 'str', user_id: 'str', name: 'str', skill_md: 'bytes', *, files: 'Mapping[str, bytes | None] | None' = None, new_name: 'str | None' = None, source: 'Mapping[str, Any] | None' = None, base_revision: 'str | None' = None, create: 'bool' = False) -> 'SkillRecord'
 class SkillSet(root: 'Path | None' = None, skills: 'tuple[Skill, ...]' = (), errors: 'tuple[str, ...]' = ()) -> None
   get(self, name: 'str') -> 'Skill | None'
   property names(self) -> 'tuple[str, ...]'
@@ -2258,13 +2271,14 @@ class SkillStore(db: 'Database', files: 'FileStorage') -> 'None'
   async aget(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'SkillRecord | None'
   async alist(self, tenant_id: 'str', user_id: 'str') -> 'list[SkillRecord]'
   async aread_file(self, record: 'SkillRecord', path: 'str') -> 'bytes | None'
-  async asave(self, tenant_id: 'str', user_id: 'str', bundle: 'SkillBundle', *, source: 'Mapping[str, Any] | None' = None, replace_existing: 'bool' = True, also: 'Callable[[WriteView, SkillRecord, str | None], None] | None' = None) -> 'SkillRecord'
+  async arename(self, tenant_id: 'str', user_id: 'str', name: 'str', revision: 'str', bundle: 'SkillBundle', *, source: 'Mapping[str, Any]') -> 'SkillRecord'
+  async asave(self, tenant_id: 'str', user_id: 'str', bundle: 'SkillBundle', *, source: 'Mapping[str, Any] | None' = None, replace_existing: 'bool' = True, also: 'Callable[[WriteView, SkillRecord, str | None], None] | None' = None, base_revision: 'str | None' = None) -> 'SkillRecord'
   async collect(self) -> 'None'
   async pin(self, tenant_id: 'str', user_id: 'str') -> 'tuple[str, list[SkillRecord], list[SkillRecord]]'
   async read_pinned(self, token: 'str', record: 'SkillRecord', path: 'str') -> 'bytes | None'
   recover(self) -> 'None'
   release(self, token: 'str') -> 'None'
-class Skills(skill_set: 'SkillSet', files_for: 'FilesFactory', commands: 'frozenset[str]', picker: 'PickerPlacement' = 'above', publisher: 'SkillPublisher | None' = None) -> 'None'
+class Skills(skill_set: 'SkillSet', files_for: 'FilesFactory', commands: 'frozenset[str]', picker: 'PickerPlacement' = 'above', publisher: 'SkillPublisher | None' = None, ui: 'SkillsUi | None' = None) -> 'None'
   as_extension(self) -> 'Extension'
   company_for(self, db: 'Database') -> 'CompanySkills'
   property publishing_enabled(self) -> 'bool'
@@ -2276,15 +2290,18 @@ class SkillsCapability(shipped: 'SkillSet', *, qualifier: 'str', files_for: 'Cal
   console_catalog(self) -> 'DeclaredToolCatalog'
   async for_turn(self, ctx: 'TurnContext', db: 'Database') -> 'Capability'
   property read_tool_name(self) -> 'str'
-class Submission(name: 'str', kind: 'SubmissionKind', revision: 'str', notes: 'str', pull: 'PullRequest', base_version: 'int | None' = None) -> None
+class SkillsUi(app_name: 'str' = 'this app', core_owner: 'str' = 'Core team', shipped_owner: 'str' = 'App team', organization: 'str' = 'your organization', review_noun: 'str' = 'review', marketplace_subtitle: 'str | None' = None, core_subtitle: 'str | None' = None, personal_subtitle: 'str | None' = None, submissions_subtitle: 'str | None' = None, on_off_note: 'str | None' = None, source_label: 'str' = 'Source', clients: 'tuple[SkillClient, ...]' = (), tags: 'tuple[str, ...]' = ()) -> None
+  as_config(self) -> 'dict'
+class Submission(name: 'str', kind: 'SubmissionKind', revision: 'str', notes: 'str', pull: 'PullRequest', base_version: 'int | None' = None, updated_at: 'datetime | None' = None) -> None
 SubmissionState
 class Submissions(service: 'SkillService', company: 'CompanySkills', publisher: 'SkillPublisher') -> 'None'
   async check(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'SubmissionKind'
-  async edit(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'SkillRecord'
   async for_user(self, tenant_id: 'str', user_id: 'str') -> 'dict[str, Submission]'
   async publish(self, tenant_id: 'str', user_id: 'str', name: 'str', *, notes: 'str' = '', author_email: 'str | None' = None) -> 'Submission'
   async refresh(self, tenant_id: 'str') -> 'list[Submission]'
+class Sync(state: 'SyncState', base_version: 'int | None', version: 'int') -> None
 class SyncResult(added: 'tuple[str, ...]', changed: 'tuple[str, ...]', removed: 'tuple[str, ...]', clashes: 'tuple[str, ...]') -> None
+SyncState
 class UnavailableBehaviour(kind: 'str', detail: 'str', executes: 'bool' = False) -> None
 extension() -> 'Skills'
 invocation_mode(manifest: 'SkillManifest') -> 'InvocationMode'
@@ -2292,7 +2309,7 @@ load_skills(root: 'Path | None') -> 'SkillSet'
 parse_bundle(name: 'str', files: 'Mapping[str, bytes]', *, source: 'str | None' = None) -> 'SkillBundle'
 read_zip(data: 'bytes') -> 'tuple[str | None, dict[str, bytes]]'
 skill_scope(skill_name: 'str') -> 'str'
-skills(directory: 'str | Path | None' = None, *, files: 'FileStorage | FilesFactory | None' = None, commands: 'Iterable[str]' = (), picker: 'PickerPlacement | None' = None, publisher: 'SkillPublisher | None' = None) -> 'Skills'
+skills(directory: 'str | Path | None' = None, *, files: 'FileStorage | FilesFactory | None' = None, commands: 'Iterable[str]' = (), picker: 'PickerPlacement | None' = None, publisher: 'SkillPublisher | None' = None, ui: 'SkillsUi | None' = None) -> 'Skills'
 write_zip(name: 'str', files: 'Mapping[str, bytes]') -> 'bytes'
 
 [rb2.slack]

@@ -34,6 +34,7 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Literal
 
@@ -60,6 +61,7 @@ from .bundle import (
 )
 from .capability import BLOCK_KIND, INVOKED_BLOCK_KIND, InvokedSkill, SkillMenu, SkillsCapability
 from .catalog import ResolvedSkill, SkillCatalog
+from .clients import SkillClient
 from .company import (
     CompanySkill,
     CompanySkills,
@@ -71,6 +73,7 @@ from .company import (
     SyncResult,
 )
 from .config import PICKER_PLACEMENTS, skills_dir, skills_files_dir, skills_picker
+from .copies import Copies, Sync, SyncState
 from .loader import MAX_DESCRIPTION_CHARS, Skill, SkillSet, load_skills, skill_scope
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
 from .store import EXTENSION_ID, SCHEMA, SkillRecord, SkillStore, on_tenant_erase
@@ -82,6 +85,7 @@ __all__ = [
     "BLOCK_KIND",
     "CompanySkill",
     "CompanySkills",
+    "Copies",
     "EXTENSION_ID",
     "FORMAT_VERSION",
     "INVOKED_BLOCK_KIND",
@@ -108,6 +112,7 @@ __all__ = [
     "Skill",
     "SkillBundle",
     "SkillCatalog",
+    "SkillClient",
     "SkillError",
     "SkillManifest",
     "SkillMenu",
@@ -120,8 +125,11 @@ __all__ = [
     "Submission",
     "SubmissionState",
     "Submissions",
+    "Sync",
+    "SyncState",
     "SyncResult",
     "Skills",
+    "SkillsUi",
     "UnavailableBehaviour",
     "extension",
     "invocation_mode",
@@ -137,6 +145,76 @@ FilesFactory = Callable[[Database], FileStorage]
 
 #: Where the chat shows the skills picker — see :data:`PICKER_PLACEMENTS`.
 PickerPlacement = Literal["above", "composer", "off"]
+
+
+@dataclass(frozen=True)
+class SkillsUi:
+    """The words the skills panel uses for this deployment, sent in the public feature config.
+
+    Strings only: never a skill name. ``core_owner``, ``shipped_owner`` and ``organization``
+    are noun phrases the panel puts after "the" or "in"/"with" (``"Core team"``, ``"the company"``);
+    a subtitle given here replaces that tab's default line.
+    """
+
+    app_name: str = "this app"
+    core_owner: str = "Core team"
+    shipped_owner: str = "App team"
+    #: Who a published skill is shared with: "Skills shared by people in <organization>".
+    organization: str = "your organization"
+    review_noun: str = "review"
+    marketplace_subtitle: str | None = None
+    core_subtitle: str | None = None
+    personal_subtitle: str | None = None
+    submissions_subtitle: str | None = None
+    #: A second sentence for the On/Off tooltip, after "On and Off apply to <app_name> only.".
+    on_off_note: str | None = None
+    # Fields added later go last, so positional calls keep their meaning.
+    #: The label of the skill page's button to ``source_url`` ("GitHub").
+    source_label: str = "Source"
+    #: Other places a skill can be used, as rows of the skill page's "Try it out"; none by default.
+    clients: tuple[SkillClient, ...] = ()
+    #: The tags a skill may carry (``metadata.tags``, at most three); none hides the tag picker and filter.
+    tags: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if field.name == "clients":
+                if not isinstance(value, tuple) or not all(isinstance(item, SkillClient) for item in value):
+                    raise TypeError("SkillsUi.clients must be a tuple of SkillClient")
+            elif field.name == "tags":
+                if not isinstance(value, tuple) or not all(isinstance(item, str) and item.strip() for item in value):
+                    raise TypeError("SkillsUi.tags must be a tuple of non-empty strings")
+                if any("," in item for item in value):
+                    raise ValueError("SkillsUi.tags must not contain commas: metadata.tags is comma-separated")
+            elif not isinstance(value, str) and not (value is None and field.name.endswith(("_subtitle", "_note"))):
+                raise TypeError(f"SkillsUi.{field.name} must be a string, not {type(value).__name__}")
+
+    def as_config(self) -> dict:
+        subtitles = {
+            tab: text
+            for tab, text in (
+                ("marketplace", self.marketplace_subtitle),
+                ("core", self.core_subtitle),
+                ("personal", self.personal_subtitle),
+                ("submissions", self.submissions_subtitle),
+            )
+            if text is not None
+        }
+        config: dict = {
+            "app_name": self.app_name,
+            "core_owner": self.core_owner,
+            "shipped_owner": self.shipped_owner,
+            "organization": self.organization,
+            "review_noun": self.review_noun,
+            "subtitles": subtitles,
+            "source_label": self.source_label,
+            "clients": [client.as_config() for client in self.clients],
+            "tags": list(self.tags),
+        }
+        if self.on_off_note is not None:
+            config["on_off_note"] = self.on_off_note
+        return config
 
 
 def _default_files(db: Database) -> FileStorage:
@@ -163,12 +241,14 @@ class Skills:
         commands: frozenset[str],
         picker: PickerPlacement = "above",
         publisher: SkillPublisher | None = None,
+        ui: SkillsUi | None = None,
     ) -> None:
         self.skill_set = skill_set
         self.files_for = files_for
         self.commands = commands
         self.picker = picker
         self.publisher = publisher
+        self.ui = ui or SkillsUi()
         self._extension: Extension | None = None
 
     def as_extension(self) -> Extension:
@@ -231,7 +311,7 @@ class Skills:
 
     def service_for(self, db: Database) -> SkillService:
         """The one validation-and-update service (decision 4), over this app's database and files."""
-        return SkillService(db, self.files_for(db), commands=self.commands)
+        return SkillService(db, self.files_for(db), commands=self.commands, tags=self.ui.tags)
 
     def company_for(self, db: Database) -> CompanySkills:
         """The company namespace over the same store :meth:`service_for` uses."""
@@ -279,12 +359,12 @@ class Skills:
 
     def _feature_config(self) -> dict:
         """Static and public (``/api/config`` is unauthenticated): that personal skills exist, the
-        format, the limits, where the picker goes. Never a skill name — the list is behind
-        ``/api/skills``."""
-        return _feature_config(self.picker, publishing=self.publishing_enabled)
+        format, the limits, where the picker goes, the panel's words. Never a skill name — the list
+        is behind ``/api/skills``."""
+        return _feature_config(self.picker, publishing=self.publishing_enabled, ui=self.ui)
 
 
-def _feature_config(picker: PickerPlacement = "above", *, publishing: bool = False) -> dict:
+def _feature_config(picker: PickerPlacement = "above", *, publishing: bool = False, ui: SkillsUi | None = None) -> dict:
     return {
         "personal": True,
         "publishing": publishing,
@@ -295,6 +375,7 @@ def _feature_config(picker: PickerPlacement = "above", *, publishing: bool = Fal
             "max_bundle_bytes": MAX_BUNDLE_BYTES,
             "max_bundle_files": MAX_BUNDLE_FILES,
         },
+        "ui": (ui or SkillsUi()).as_config(),
     }
 
 
@@ -305,6 +386,7 @@ def skills(
     commands: Iterable[str] = (),
     picker: PickerPlacement | None = None,
     publisher: SkillPublisher | None = None,
+    ui: SkillsUi | None = None,
 ) -> Skills:
     """The app's configuration: ``app.configure([skills(Path(__file__).parent / "skills")])``.
 
@@ -316,7 +398,8 @@ def skills(
     the skills picker: ``"above"`` the composer (the default), ``"composer"`` — inside the
     composer's bar, next to the text box — or ``"off"``, leaving the composer's ``/`` menu as the
     only way in; omitted, ``RAGBITS_SKILLS_PICKER`` decides. ``publisher`` opens the pull requests
-    that publish a person's skill to the company's repos; without one, publishing is off.
+    that publish a person's skill to the company's repos; without one, publishing is off. ``ui``
+    holds the deployment's words for the panel (app name, owners, review noun); omitted, neutral ones.
     """
     placement = picker if picker is not None else (skills_picker() or "above")
     if placement not in PICKER_PLACEMENTS:
@@ -337,7 +420,7 @@ def skills(
         def files_for(db: Database) -> FileStorage:
             return storage  # type: ignore[return-value]
 
-    return Skills(loaded, files_for, frozenset(commands), placement, publisher)  # type: ignore[arg-type]
+    return Skills(loaded, files_for, frozenset(commands), placement, publisher, ui)  # type: ignore[arg-type]
 
 
 def extension() -> Skills:

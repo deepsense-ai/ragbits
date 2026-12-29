@@ -265,3 +265,165 @@ async def test_pin_reads_personal_and_company_of_same_name(db, files, tenant):
     await service.save_bundle(tenant, "alice", bundle("s", "personal two", **{"ref.md": b"personal two"}))
     assert await service.store.read_pinned(token, added[0], "ref.md") == b"company"
     assert await service.store.read_pinned(token, personal[0], "ref.md") == b"personal"
+
+
+async def test_a_source_with_its_own_company_version_replaces_the_whole_old_link(db, files, tenant: str) -> None:
+    store = SkillStore(db, files)
+    fork = {"kind": "fork", "from": "x", "from_namespace": "company", "company_version": 1}
+    await store.asave(tenant, "alice", bundle("y", "one"), source=fork)
+
+    pulled = await store.asave(tenant, "alice", bundle("y", "two"), source={"kind": "edit", "company_version": 4})
+
+    assert pulled.source == {"kind": "edit", "company_version": 4}
+
+
+async def test_a_source_with_no_link_keeps_the_whole_old_link(db, files, tenant: str) -> None:
+    store = SkillStore(db, files)
+    fork = {"kind": "fork", "from": "x", "from_namespace": "company", "company_version": 1}
+    await store.asave(tenant, "alice", bundle("y", "one"), source=fork)
+
+    saved = await store.asave(tenant, "alice", bundle("y", "two"), source={"kind": "editor"})
+
+    assert saved.source == {**fork, "kind": "editor"}
+
+
+async def test_a_rename_moves_the_files_and_a_pinned_turn_keeps_reading_the_old_ones(db, files, tenant):
+    service = SkillService(db, files)
+    await service.save_bundle(tenant, "alice", bundle("s", "one", **{"ref.md": b"old", "logo.png": b"\x89PNG"}))
+    token, records, _ = await service.store.pin(tenant, "alice")
+    assert await service.store.read_pinned(token, records[0], "ref.md") == b"old"
+
+    renamed = await service.rename(tenant, "alice", "s", "t")
+
+    assert (renamed.name, renamed.revision_number, renamed.created_at) == ("t", 2, records[0].created_at)
+    assert await service.get(tenant, "alice", "s") is None
+    assert await service.export_files(tenant, "alice", "t") == {
+        SKILL_FILE: b"---\ndescription: d\n---\n\none\n",
+        "logo.png": b"\x89PNG",
+        "ref.md": b"old",
+    }
+    assert await service.store.read_pinned(token, records[0], "ref.md") == b"old"
+    service.store.release(token)
+    await service.store.collect()
+    keys = sorted(ref.key for ref in await files.list(tenant, "alice"))
+    assert keys == [revision_prefix("t", renamed.revision) + p for p in (SKILL_FILE, "logo.png", "ref.md")]
+
+
+async def test_a_rename_at_the_per_user_limit_is_not_a_new_skill(db, files, tenant, monkeypatch) -> None:
+    monkeypatch.setattr("rb2.skills.service.MAX_PERSONAL_SKILLS", 1)
+    service = SkillService(db, files)
+    await service.save_bundle(tenant, "alice", bundle("a", "1"))
+    assert (await service.rename(tenant, "alice", "a", "b")).name == "b"
+    assert [record.name for record in await service.list(tenant, "alice")] == ["b"]
+
+
+async def test_a_rename_that_fails_in_its_transaction_leaves_the_skill_and_no_new_files(db, files, tenant) -> None:
+    from rb2.skills.store import SkillAlreadyExists
+
+    service = SkillService(db, files)
+    first = await service.save_bundle(tenant, "alice", bundle("a", "1", **{"ref.md": b"A"}))
+    await service.save_bundle(tenant, "alice", bundle("b", "1"))
+    with pytest.raises(SkillAlreadyExists):
+        await service.rename(tenant, "alice", "a", "b")
+    assert (await service.get(tenant, "alice", "a")).revision == first.revision
+    assert not [
+        ref for ref in await files.list(tenant, "alice") if ref.key.startswith("skills/b/") and "ref.md" in ref.key
+    ]
+
+
+async def test_a_new_name_may_not_be_a_built_in_command(db, files, tenant) -> None:
+    from rb2.skills.bundle import SkillError
+
+    service = SkillService(db, files, commands=frozenset({"compact"}))
+    await service.save_bundle(tenant, "alice", bundle("a", "1"))
+    with pytest.raises(SkillError, match="built-in command"):
+        await service.rename(tenant, "alice", "a", "compact")
+    assert [record.name for record in await service.list(tenant, "alice")] == ["a"]
+
+
+async def test_a_rename_is_refused_for_its_name_before_the_listing_fields_are_checked(db, files, tenant) -> None:
+    from rb2.skills.bundle import SkillError
+    from rb2.skills.store import RenameRefused
+
+    service = SkillService(db, files, commands=frozenset({"compact"}), tags=("Dev",))
+    await service.save_bundle(tenant, "alice", bundle("a", "1"))
+    bad_tag = b"---\ndescription: d\nmetadata:\n  tags: Nope\n---\n\n1\n"
+    with pytest.raises(SkillError, match="built-in command"):
+        await service.write_skill_md(tenant, "alice", "a", bad_tag, new_name="compact")
+    with pytest.raises(RenameRefused, match="no skill called"):
+        await service.write_skill_md(tenant, "alice", "missing", bad_tag, new_name="other")
+    with pytest.raises(SkillError, match="is not one of the tags"):
+        await service.write_skill_md(tenant, "alice", "a", bad_tag)
+
+
+@pytest.mark.parametrize("path", ["skill.md", "Skill.MD"])
+async def test_skill_md_in_any_case_is_not_an_extra_file(db, files, tenant, path: str) -> None:
+    from rb2.skills.bundle import SkillError
+
+    service = SkillService(db, files)
+    await service.save_bundle(tenant, "alice", bundle("a", "1"))
+    with pytest.raises(SkillError, match="is saved as `skill_md`"):
+        await service.write_skill_md(tenant, "alice", "a", b"---\ndescription: d\n---\n\n1\n", files={path: "x"})
+
+
+class _Racing(LocalDirectoryFileStorage):
+    """Runs ``meanwhile`` once, when the first file of a new revision under ``prefix`` is written."""
+
+    prefix = ""
+    meanwhile = None
+
+    async def put(self, tenant_id, owner_id, key, data, *, content_type):
+        if self.meanwhile is not None and key.startswith(self.prefix):
+            meanwhile, self.meanwhile = self.meanwhile, None
+            await meanwhile()
+        return await super().put(tenant_id, owner_id, key, data, content_type=content_type)
+
+
+@pytest.mark.parametrize("change", ["save", "delete"])
+async def test_a_rename_overtaken_by_a_save_or_a_delete_is_refused_and_sweeps_its_files(
+    db, tmp_path: Path, tenant: str, change: str
+) -> None:
+    from rb2.skills.store import RenameRefused
+
+    storage = _Racing(tmp_path / "f")
+    service = SkillService(db, storage)
+    await service.save_bundle(tenant, "alice", bundle("a", "1", **{"ref.md": b"A"}))
+
+    async def meanwhile() -> None:
+        if change == "save":
+            await service.save_bundle(tenant, "alice", bundle("a", "2", **{"ref.md": b"A2"}))
+        else:
+            await service.delete(tenant, "alice", "a")
+
+    storage.prefix, storage.meanwhile = "skills/b/", meanwhile
+    with pytest.raises(RenameRefused, match="changed while it was being renamed"):
+        await service.rename(tenant, "alice", "a", "b")
+    assert await service.get(tenant, "alice", "b") is None
+    assert not [ref for ref in await storage.list(tenant, "alice") if ref.key.startswith("skills/b/")]
+    current = await service.get(tenant, "alice", "a")
+    assert (current.body if current else None) == ("2" if change == "save" else None)
+
+
+async def test_a_save_overtaken_by_another_save_keeps_the_other_and_sweeps_its_files(
+    db, tmp_path: Path, tenant: str
+) -> None:
+    from rb2.skills.store import SkillChanged
+
+    storage = _Racing(tmp_path / "f")
+    service = SkillService(db, storage)
+    loaded = await service.save_bundle(tenant, "alice", bundle("a", "1"))
+    other = None
+
+    async def meanwhile() -> None:
+        nonlocal other
+        other = await service.write_skill_md(tenant, "alice", "a", b"---\ndescription: d\n---\n\nother\n")
+
+    storage.prefix, storage.meanwhile = "skills/a/", meanwhile
+    with pytest.raises(SkillChanged):
+        await service.write_skill_md(
+            tenant, "alice", "a", b"---\ndescription: d\n---\n\nmine\n", base_revision=loaded.revision
+        )
+    current = await service.get(tenant, "alice", "a")
+    assert (current.revision, current.body) == (other.revision, "other")
+    keys = {ref.key.split("/")[2] for ref in await storage.list(tenant, "alice")}
+    assert keys == {other.revision}

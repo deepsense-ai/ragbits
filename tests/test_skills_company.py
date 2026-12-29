@@ -7,6 +7,8 @@ missing ones are retired along with every add of them.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -141,3 +143,69 @@ async def test_sync_skips_an_unparseable_skill_and_mirrors_the_rest(company, ten
 
     assert result.added == ("deploy",)
     assert await company.get(tenant, "broken") is None
+
+
+async def test_sync_stores_the_source_url_with_a_new_or_changed_skill(company, tenant: str) -> None:
+    url = "https://github.test/skills/tree/c1/review"
+    await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", mirrored().files, "review", url=url)])
+    assert (await company.get(tenant, "review")).url == url
+
+    await company.sync(tenant, "contrib", "c2", [mirrored("deploy")])
+    assert (await company.get(tenant, "deploy")).url is None
+
+
+async def test_sync_stores_when_the_skill_last_changed_in_the_repo(company, tenant: str) -> None:
+    monday, tuesday = datetime(2026, 12, 14, 9, tzinfo=timezone.utc), datetime(2026, 12, 15, 9, tzinfo=timezone.utc)
+    await company.sync(tenant, "contrib", "c1", [replace(mirrored(), updated_at=monday)])
+    assert (await company.get(tenant, "review")).updated_at == monday
+
+    changed = replace(mirrored(body=SKILL_MD + b"Run the tests.\n"), updated_at=tuesday)
+    await company.sync(tenant, "contrib", "c2", [changed])
+    assert (await company.get(tenant, "review")).updated_at == tuesday
+
+
+async def test_sync_fills_the_repo_date_of_an_unchanged_skill_without_a_new_version(company, tenant: str) -> None:
+    await company.sync(tenant, "contrib", "c1", [mirrored()])
+    before = await company.get(tenant, "review")
+    assert before.updated_at is None
+
+    monday = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)
+    result = await company.sync(tenant, "contrib", "c2", [replace(mirrored(), updated_at=monday)])
+
+    after = await company.get(tenant, "review")
+    assert result.added == result.changed == ()
+    assert after.updated_at == monday
+    assert (after.version, after.commit, after.synced_at) == (before.version, before.commit, before.synced_at)
+
+
+async def test_sync_without_a_repo_date_keeps_the_stored_one(company, tenant: str) -> None:
+    monday = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)
+    await company.sync(tenant, "contrib", "c1", [replace(mirrored(), updated_at=monday)])
+
+    await company.sync(tenant, "contrib", "c2", [mirrored()])
+    assert (await company.get(tenant, "review")).updated_at == monday
+
+    await company.sync(tenant, "contrib", "c3", [mirrored(body=SKILL_MD + b"Run the tests.\n")])
+    skill = await company.get(tenant, "review")
+    assert (skill.version, skill.updated_at) == (2, monday)
+
+
+async def test_sync_fills_the_source_url_of_an_unchanged_skill_and_keeps_it(company, tenant: str) -> None:
+    url = "https://github.test/skills/tree/main/review"
+    await company.sync(tenant, "contrib", "c1", [mirrored()])
+
+    result = await company.sync(tenant, "contrib", "c2", [replace(mirrored(), url=url)])
+    await company.sync(tenant, "contrib", "c3", [mirrored()])
+
+    skill = await company.get(tenant, "review")
+    assert result.added == result.changed == ()
+    assert (skill.url, skill.version, skill.commit) == (url, 1, "c1")
+
+
+async def test_authored_lists_only_the_persons_own_skills(company, tenant: str) -> None:
+    await company.sync(tenant, "contrib", "c1", [mirrored(), mirrored("deploy"), mirrored("lint")])
+    await company.set_author(tenant, "review", "alice")
+    await company.set_author(tenant, "deploy", "bob")
+
+    assert [skill.record.name for skill in await company.authored(tenant, "alice")] == ["review"]
+    assert await company.authored(tenant, "carol") == []

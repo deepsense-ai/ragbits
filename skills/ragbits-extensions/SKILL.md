@@ -51,7 +51,7 @@ Factories are keyword-only unless shown. "installed" means on with defaults.
 | `bugreports` | `rb2-bugreports` | `rb2.bugreports.bugreports(deliveries=(), consent_label=..., policy=..., ...)` | user bug reports with consented transcript excerpts |
 | `memory` | `rb2-memory` | `rb2.memory.memory(cipher=..., policy=None, consent_default=..., consent_allowed=None)` | encrypted long-term memory per user; **inert without a cipher** |
 | `connections` | `rb2-connections` | `rb2.connections.connections(result_page=None, workspace_entry=True)` → `.add(...)`, `.tools(id)` | per-user/tenant credentials and the tools they unlock |
-| `skills` | `rb2-skills` | `rb2.skills.skills(directory=None, files=None, commands=())` | procedures the model opens by name (`RAGBITS_SKILLS_DIR` fallback) |
+| `skills` | `rb2-skills` | `rb2.skills.skills(directory=None, files=None, commands=(), picker=None, publisher=None, ui=None)` | procedures the model opens by name (`RAGBITS_SKILLS_DIR` fallback) |
 | `auth` | `rb2-auth` | `rb2.auth.auth(providers=None, password_auth=None, user_model=User, on_login=None, ...)` | the app's half of sign-in, users, the identity chain |
 | `permissions` | `rb2-permissions` | `rb2.permissions.permissions(scopes=(), roles=None, role_names=(), tenants=(), workspace_entry=True)` | scope catalog, roles and grants |
 | `search` | `rb2-search` | `rb2.search.search(conversation_limit=None, result_limit=None)` | search across one's conversations |
