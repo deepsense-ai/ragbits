@@ -459,7 +459,7 @@ describe('SkillsPanel marketplace', () => {
             })
             expect(screen.getByTestId('owner-theirs')).toHaveTextContent('Ada')
             expect(screen.getByTestId('updated-theirs')).toHaveTextContent('Updated 1 hour ago')
-            expect(screen.getByTestId('owner-anon')).toHaveTextContent('u-2')
+            expect(screen.getByTestId('owner-anon')).toHaveTextContent('Someone else')
             expect(screen.queryByTestId('updated-anon')).toBeNull()
             expect(screen.getByTestId('owner-mine')).toHaveTextContent('You')
             expect(screen.queryByTestId('updated-mine')).toBeNull()
@@ -2228,6 +2228,20 @@ describe('SkillPage copies and forks', () => {
         expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'personal', name: 'refund', from: 'personal', view: 'manage' })
     })
 
+    it('exports a personal skill from its page, with no client row configured', async () => {
+        const onExportSkill = vi.fn().mockResolvedValue(undefined)
+        personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, onExportSkill })
+        fireEvent.click(screen.getByRole('button', { name: 'Export refund' }))
+        await waitFor(() => expect(onExportSkill).toHaveBeenCalledWith('personal', 'refund'))
+    })
+
+    it('does not take the version of the skill a fork came from for its own', () => {
+        const source = { kind: 'editor', from: 'orig', from_namespace: 'company', company_version: 5 }
+        personalPage({ listing: { format: 'f', limits, skills: [copy({ base_version: null, source })] }, company: [company({ mine: true, version: 2 })], onPull: vi.fn() })
+        expect(screen.getByTestId('page-about')).not.toHaveTextContent('Copy of version')
+        expect(screen.getByTestId('page-about')).toHaveTextContent('orig, version 5')
+    })
+
     it('opens the sync tooltip below the pill on the page, so the header does not cut it off', () => {
         personalPage({ listing: { format: 'f', limits, skills: [copy()] }, company: [company({ mine: true, version: 3 })], onPull: vi.fn(), onDelete: vi.fn() })
         const tip = screen.getByTestId('sync-tip-refund')
@@ -2550,6 +2564,21 @@ describe('SkillsPanel opening a skill page', () => {
         expect(screen.getByRole('heading', { name: 'review' })).toHaveFocus()
         await screen.findByTestId('file-text-SKILL.md')
         fireEvent.click(screen.getByRole('button', { name: 'Back to Marketplace' }))
+        expect(screen.getByRole('button', { name: 'Open review' })).toHaveFocus()
+    })
+
+    it('moves focus to the title of the Submission side, from a row and from the version switch', async () => {
+        const mine = company({ name: 'review', mine: true })
+        panel({ onLoadSkill: vi.fn().mockResolvedValue(detail('company')), company: [mine], publishing: true, onCheckPublish: checksBy({}) })
+        openTab('Submissions')
+        fireEvent.click(screen.getByRole('button', { name: 'Open review' }))
+        expect(screen.getByTestId('manage-page')).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: 'review' })).toHaveFocus()
+        fireEvent.click(screen.getByTestId('version-company'))
+        expect(screen.getByTestId('skill-page')).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: 'review' })).toHaveFocus()
+        await screen.findByTestId('file-text-SKILL.md')
+        fireEvent.click(screen.getByRole('button', { name: 'Back to Submissions' }))
         expect(screen.getByRole('button', { name: 'Open review' })).toHaveFocus()
     })
 
@@ -3607,6 +3636,32 @@ describe('skills plugin', () => {
         // The list is reloaded after the save; the panel stayed open beneath the drawer.
         expect(calls.filter((call) => call.url.endsWith('/api/skills')).length).toBeGreaterThanOrEqual(2)
         expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
+    })
+
+    it('saves a new skill as a create, and says why when the name is in use', async () => {
+        const bodies: Record<string, unknown>[] = []
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string, init?: RequestInit) => {
+                if (url.endsWith('/api/skills/personal')) {
+                    bodies.push(JSON.parse(String(init?.body)))
+                    return new Response(JSON.stringify({ detail: 'you already have a skill called refund' }), { status: 409 })
+                }
+                if (url.endsWith('/api/skills/company')) return json({ format: 'f', skills: [] })
+                return json(listing([skill({})]))
+            })
+        )
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        fireEvent.click(await screen.findByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByTestId('personal-new'))
+        fireEvent.change(await screen.findByTestId('skill-name-input'), { target: { value: 'refund' } })
+        fireEvent.change(screen.getByTestId('skill-description-input'), { target: { value: 'Another one.' } })
+        fireEvent.click(screen.getByTestId('skill-save'))
+        expect(await screen.findByText(/you already have a skill called refund/)).toBeInTheDocument()
+        expect(bodies).toEqual([expect.objectContaining({ name: 'refund', create: true })])
     })
 
     it('saves a rename and the changed files in one PUT, and the open page follows the new name', async () => {

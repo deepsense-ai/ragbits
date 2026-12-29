@@ -111,7 +111,8 @@ class PublishCheckResponse(BaseModel):
 
 
 class CompanySkillAuthor(BaseModel):
-    """Who wrote a company skill: the user id the mirror stores, unknown until a merge names it."""
+    """Who wrote a company skill. ``id`` is the caller's own user id on their own skills and ``null`` on
+    anyone else's, since a user id can be an email address."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -201,7 +202,7 @@ class CompanySkillResponse(BaseModel):
             ),
             commit=skill.commit,
             synced_at=skill.synced_at,
-            author=CompanySkillAuthor(id=skill.author),
+            author=CompanySkillAuthor(id=skill.author if mine else None),
             mode=record.mode,
             argument_hint=record.manifest.argument_hint,
             unavailable=[

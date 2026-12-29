@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from .bundle import SKILL_FILE, SkillBundle, bundle_files, rename_skill_md
+from .bundle import SKILL_FILE, SkillBundle, bundle_files, rename_skill_md, validate_name
 from .company import CompanySkills, NotAuthor, NotPublished
 from .service import SkillService
 from .store import SkillRecord
@@ -84,7 +84,7 @@ class Copies:
         self, tenant_id: str, user_id: str, new_name: str, files: Mapping[str, bytes], source: Mapping[str, object]
     ) -> SkillRecord:
         """Store the fork under the name rules of a new skill; :class:`~.store.SkillAlreadyExists` for a name in use."""
-        renamed = {**files, SKILL_FILE: rename_skill_md(files[SKILL_FILE], new_name)}
+        renamed = {**files, SKILL_FILE: rename_skill_md(files[SKILL_FILE], validate_name(new_name))}
         await self.service.refuse_company_name(tenant_id, user_id, new_name, allow_own=False)
         return await self.service.import_files(
             tenant_id, user_id, new_name, renamed, source=source, replace_existing=False
@@ -102,15 +102,16 @@ class Copies:
         listing are compared first, and the stored bytes are read only when both match. When they differ, the
         copy is behind if the marketplace moved past the version it was made from, and changed if
         it was saved or imported since it was made (its ``source.kind`` is no longer ``edit``).
-        A copy with no recorded version is taken as changed, since nothing says it is behind.
+        A copy with no recorded version is taken as changed, since nothing says it is behind; a
+        fork's version is another skill's, so it counts as none.
         """
-        mine = {skill.record.name: skill for skill in await self.company.list(tenant_id) if skill.author == user_id}
+        mine = {skill.record.name: skill for skill in await self.company.authored(tenant_id, user_id)}
         states: dict[str, Sync] = {}
         for record in records:
             skill = mine.get(record.name)
             if skill is None:
                 continue
-            raw = record.source.get("company_version")
+            raw = None if "from" in record.source else record.source.get("company_version")
             base = raw if isinstance(raw, int) else None
             try:
                 same = await self._same_files(record, skill.record)

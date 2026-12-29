@@ -529,8 +529,8 @@ class SkillStore:
     async def adelete(self, tenant_id: str, user_id: str, name: str) -> bool:
         """Remove the row, then its files. ``False`` when there was nothing under that name.
 
-        :class:`InReview` while a pull request of it is open or has changes requested. A
-        not-accepted (``closed``) submission of the skill goes with it.
+        :class:`InReview` while a pull request of it is open, has changes requested or has failed
+        checks. A not-accepted (``closed``) submission of the skill goes with it.
         """
 
         def write(txn: WriteView) -> str | None:

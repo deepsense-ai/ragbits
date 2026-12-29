@@ -902,13 +902,34 @@ def test_fork_copies_a_company_skill_under_a_new_name_linked_to_its_version(publ
 
 
 def test_fork_applies_the_name_rules_of_a_new_skill(publishing_as) -> None:
+    malformed = [(name, 422) for name in ("[", "@x", "a: b: c")]
     with publishing_as("bob") as bob:
         bob.put("/api/skills/personal", json={"name": "mine", "skill_md": SKILL})
-        for new_name, status in (("handbook", 409), ("reviewer", 409), ("mine", 409), ("Bad Name", 422)):
+        for new_name, status in (("handbook", 409), ("reviewer", 409), ("mine", 409), ("Bad Name", 422), *malformed):
             forked = bob.post("/api/skills/company/fork", json={"name": "reviewer", "new_name": new_name})
             assert forked.status_code == status, (new_name, forked.text)
         assert bob.post("/api/skills/company/fork", json={"name": "nope", "new_name": "x"}).status_code == 404
         assert bob.post("/api/skills/company/fork", json={"name": "handbook", "new_name": "hb"}).status_code == 201
+
+
+def test_the_company_listing_hides_other_peoples_user_ids(publishing_as) -> None:
+    def author() -> str | None:
+        skills_listed = person.get("/api/skills/company").json()["skills"]
+        return next(s for s in skills_listed if s["name"] == "reviewer")["author"]["id"]
+
+    with publishing_as("alice") as person:
+        assert author() == "alice"
+    with publishing_as("bob") as person:
+        assert author() is None
+
+
+def test_creating_a_skill_under_a_name_in_use_is_refused(publishing_as) -> None:
+    with publishing_as("bob") as bob:
+        new = {"name": "mine", "skill_md": SKILL, "create": True}
+        assert bob.put("/api/skills/personal", json=new).status_code == 200
+        again = bob.put("/api/skills/personal", json={**new, "skill_md": SKILL + "More.\n"})
+        assert again.status_code == 409 and "pick another name" in again.json()["detail"]
+        assert personal_entry(bob, "mine")["revision_number"] == 1
 
 
 def test_fork_refuses_every_name_in_the_company_mirror_even_the_authors_own(publishing_as) -> None:
