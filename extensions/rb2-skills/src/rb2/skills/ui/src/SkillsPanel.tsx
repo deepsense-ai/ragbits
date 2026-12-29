@@ -41,7 +41,7 @@ import {
 } from './api'
 import { WORKS_IN, type WorksIn } from './frontmatter'
 import { Chip, type EditorTarget } from './SkillEditor'
-import { capitalised, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, StatusBadge, Switch, SyncPill, WithTip } from './controls'
+import { capitalised, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, SOMEONE_ELSE, StatusBadge, Switch, SyncPill, WithTip } from './controls'
 import { ManagePage } from './ManagePage'
 import { SkillPage, type SkillNamespace, type SkillPageTarget, type VersionSide } from './SkillPage'
 import { byName, companyStatus, latestSync, personalStatus, relativeTime } from './status'
@@ -600,16 +600,18 @@ export function SkillsPanel({
     // The page and the list replace each other, so focus would fall to the document: it goes to the
     // page's title on opening, and back to the row's Open on returning, whoever closed the page.
     const rootRef = useRef<HTMLDivElement>(null)
-    const shownKey = page && onLoadSkill ? pageKey(page) : null
-    const lastKey = useRef<string | null>(null)
+    // The Submission side of a skill is a page of its own, though it shares the row's Open.
+    const managing = page?.view === 'manage'
+    const shownKey = page && (managing || onLoadSkill) ? pageKey(page) : null
+    const last = useRef<{ key: string | null; managing: boolean }>({ key: null, managing: false })
     useEffect(() => {
-        const before = lastKey.current
-        lastKey.current = shownKey
-        if (shownKey === before) return
+        const before = last.current
+        last.current = { key: shownKey, managing }
+        if (shownKey === before.key && managing === before.managing) return
         const root = rootRef.current
         if (shownKey) root?.querySelector<HTMLElement>('[data-page-title]')?.focus()
-        else if (before) Array.from(root?.querySelectorAll<HTMLElement>('[data-opens]') ?? []).find((button) => button.dataset.opens === before)?.focus()
-    }, [shownKey])
+        else if (before.key) Array.from(root?.querySelectorAll<HTMLElement>('[data-opens]') ?? []).find((button) => button.dataset.opens === before.key)?.focus()
+    }, [shownKey, managing])
     const [personalFilters, setPersonalFilters] = useState<Filters>(NO_FILTERS)
     const [marketFilters, setMarketFilters] = useState<Filters>(NO_FILTERS)
     const [picking, setPicking] = useState(false)
@@ -947,7 +949,7 @@ export function SkillsPanel({
                                 testId={`company-skill-${skill.name}`}
                                 tier={skill.tier}
                                 skill={<SkillCell title={`/${skill.name}`} description={skill.description} />}
-                                a={<span data-testid={`owner-${skill.name}`}>{skill.mine ? 'You' : (skill.author.display_name ?? skill.author.id)}</span>}
+                                a={<span data-testid={`owner-${skill.name}`}>{skill.mine ? 'You' : (skill.author.display_name ?? SOMEONE_ELSE)}</span>}
                                 b={skill.mine ? syncOf(skill.name) : <Updated name={skill.name} at={skill.updated_at ?? skill.synced_at} />}
                                 button={openButton ? openButton('company', skill.name) : <CompanyDetails skill={skill} />}
                                 toggle={openButton ? undefined : <Switch name={skill.name} on={skill.added} busy={busy} onChange={(on) => setAdded(skill, on)} />}
@@ -1200,7 +1202,7 @@ export function SkillsPanel({
 
     if (page?.view === 'manage') {
         return (
-            <div className="space-y-4 text-sm">
+            <div ref={rootRef} className="space-y-4 text-sm">
                 {backLink(page)}
                 {alert}
                 <ManagePage

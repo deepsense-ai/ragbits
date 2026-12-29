@@ -8,6 +8,8 @@ import { isWebUrl, type SkillsUiText, type Submission, type SyncState } from './
 import { NEEDS_ACTION, STATUS_LABEL, syncTip, type SkillStatus } from './status'
 
 export const COMING_SOON = 'Coming soon'
+/** The owner of another person's skill while the server has no display name for them. */
+export const SOMEONE_ELSE = 'Someone else'
 /** The text with its first letter upper-cased, for a configured word that starts a sentence. */
 export const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 export const coreLocked = (ui: SkillsUiText) => `Core skills are always on, so you cannot switch them off. The ${ui.core_owner} updates them.`

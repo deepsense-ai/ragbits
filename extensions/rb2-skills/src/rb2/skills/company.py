@@ -56,7 +56,8 @@ class MirroredSkill:
     """One skill as read from a repo: its files, ``SKILL.md`` included, and the folder holding them.
 
     ``url`` is where a person reads the skill's source (a web page of that folder), when the app
-    knows one; it is stored with a new or changed skill, like ``commit``.
+    knows one. It is stored with a new or changed skill, and with an unchanged one whose stored
+    URL differs; on an unchanged skill ``None`` keeps the stored URL.
 
     ``updated_at`` is when the skill's folder last changed on the repo's default branch: the app
     should pass the date of the last commit that touched the folder. It is stored with a new or
@@ -104,7 +105,7 @@ class CompanySkills:
         """Make ``tier``'s mirror hold exactly ``skills`` (module docstring).
 
         A skill whose files equal the stored revision's byte for byte is left alone, ``commit``
-        included, except that a new ``updated_at`` is stored; a new or changed one is stored as a new
+        included, except that a new ``url`` or ``updated_at`` is stored; a new or changed one is stored as a new
         revision. A skill that does not parse is logged and skipped, keeping whatever was mirrored
         under its name. Names of this tier missing from ``skills`` are retired with every add of them.
         The other tier is never touched, except that a ``core`` skill replaces a ``contrib`` one of
@@ -125,9 +126,11 @@ class CompanySkills:
             try:
                 bundle = parse_bundle(skill.name, skill.files, source=f"{tier} {skill.path}")
                 if current_tier == tier and await self._unchanged(tenant_id, skill):
-                    stored = rows[skill.name].get("updated_at")
-                    if skill.updated_at is not None and skill.updated_at != stored:
-                        await self._set_updated_at(tenant_id, tier, skill.name, skill.updated_at)
+                    stored = rows[skill.name]
+                    given = {"url": skill.url, "updated_at": skill.updated_at}
+                    new = {key: value for key, value in given.items() if value not in (None, stored.get(key))}
+                    if new:
+                        await self._set_details(tenant_id, tier, skill.name, new)
                     continue
                 await self.store.asave(
                     tenant_id,
@@ -178,6 +181,15 @@ class CompanySkills:
 
         return await self.store.db.aread(load)
 
+    async def authored(self, tenant_id: str, user_id: str) -> builtins.list[CompanySkill]:
+        """The company skills this person wrote; no other skill's record is loaded."""
+
+        def load(view: ReadView) -> builtins.list[CompanySkill]:
+            names = [key[1] for key, row in view.prefix(COMPANY_SKILLS, tenant_id) if row.get("author") == user_id]
+            return [skill for name in names if (skill := self._load(view, tenant_id, name)) is not None]
+
+        return await self.store.db.aread(load)
+
     async def add(self, tenant_id: str, user_id: str, name: str) -> None:
         """Add a ``contrib`` skill to this person's menu; ``core`` ones are everyone's already."""
 
@@ -215,13 +227,13 @@ class CompanySkills:
         except SkillError:
             return False  # a stored file went missing: store the repo's copy again
 
-    async def _set_updated_at(self, tenant_id: str, tier: Tier, name: str, updated_at: datetime) -> None:
-        """Store the repo date of an unchanged skill, leaving its version and ``synced_at`` alone."""
+    async def _set_details(self, tenant_id: str, tier: Tier, name: str, details: Mapping[str, object]) -> None:
+        """Store the ``url`` or repo date of an unchanged skill, leaving its version and ``synced_at`` alone."""
 
         def write(txn: WriteView) -> None:
             meta = txn.get(COMPANY_SKILLS, (tenant_id, name))
             if meta is not None and meta["tier"] == tier:
-                txn.put(COMPANY_SKILLS, (tenant_id, name), {**meta, "updated_at": updated_at})
+                txn.put(COMPANY_SKILLS, (tenant_id, name), {**meta, **details})
 
         await self.store.db.awrite(write, COMPANY_SKILLS.module_id, replicate=Context(tenant_id))
 

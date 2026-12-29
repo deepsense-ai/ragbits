@@ -147,7 +147,14 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         const newName = draft.name.trim()
         const name = editing?.kind === 'edit' ? editing.skill.name : newName
         try {
-            const saved = await guarded(() => client.save(name, draft.text, { files: draft.files, newName, baseRevision: editing?.kind === 'edit' ? draft.revision : null }))
+            const saved = await guarded(() =>
+                client.save(name, draft.text, {
+                    files: draft.files,
+                    newName,
+                    baseRevision: editing?.kind === 'edit' ? draft.revision : null,
+                    create: editing?.kind === 'new',
+                })
+            )
             // A renamed skill's page follows it to its new name.
             if (saved.name !== name) setPage((shown) => (shown?.namespace === 'personal' && shown.name === name ? { ...shown, name: saved.name } : shown))
             closeEditor()

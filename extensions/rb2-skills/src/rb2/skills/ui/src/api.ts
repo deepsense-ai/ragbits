@@ -386,9 +386,10 @@ export class SkillsClient {
      * `files` holds the text files that changed (`null` deletes one); the others are kept. `newName`
      * renames the skill in the same save. `baseRevision` is the revision the editor loaded: the
      * server refuses the save (409) when the skill changed, was renamed or was deleted since.
+     * `create` is the save of a new skill: refused (409) when the caller already has one of that name.
      */
-    async save(name: string, skillMd: string, changes: { files?: Record<string, string | null>; newName?: string; baseRevision?: string | null } = {}): Promise<SkillDetail> {
-        const { files, newName, baseRevision } = changes
+    async save(name: string, skillMd: string, changes: { files?: Record<string, string | null>; newName?: string; baseRevision?: string | null; create?: boolean } = {}): Promise<SkillDetail> {
+        const { files, newName, baseRevision, create } = changes
         return (await this.request('/api/skills/personal', {
             method: 'PUT', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
@@ -397,6 +398,7 @@ export class SkillsClient {
                 ...(files && Object.keys(files).length > 0 ? { files } : {}),
                 ...(newName !== undefined && newName !== name ? { new_name: newName } : {}),
                 ...(baseRevision ? { base_revision: baseRevision } : {}),
+                ...(create ? { create } : {}),
             }),
         })).json() as Promise<SkillDetail>
     }

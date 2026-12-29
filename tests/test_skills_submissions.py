@@ -15,6 +15,7 @@ from rb2.core.files import DatabaseFileStorage, LocalDirectoryFileStorage
 from rb2.skills import SkillService, skills
 from rb2.skills.bundle import SKILL_FILE, SkillError
 from rb2.skills.company import CompanySkills, MirroredSkill, NameTaken, NoSuchSkill, NotAuthor
+from rb2.skills.copies import Copies, Sync
 from rb2.skills.store import InReview, SkillAlreadyExists
 from rb2.skills.submissions import (
     NothingToSubmit,
@@ -205,7 +206,7 @@ async def test_new_version_refused_when_nothing_changed(
 ) -> None:
     await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", FILES, "skills/review")])
     await company.set_author(tenant, "review", "alice")
-    await submissions.edit(tenant, "alice", "review")
+    await Copies(submissions.service, submissions.company).edit(tenant, "alice", "review")
 
     with pytest.raises(SkillError, match="nothing changed"):
         await submissions.publish(tenant, "alice", "review")
@@ -356,14 +357,14 @@ async def test_edit_makes_a_working_copy_for_the_author_only(
     await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", FILES, "skills/review")])
     await company.set_author(tenant, "review", "alice")
 
-    record = await submissions.edit(tenant, "alice", "review")
+    record = await Copies(submissions.service, submissions.company).edit(tenant, "alice", "review")
 
     assert record.user_id == "alice"
     assert await service.export_files(tenant, "alice", "review") == FILES
     with pytest.raises(SkillAlreadyExists):
-        await submissions.edit(tenant, "alice", "review")
+        await Copies(submissions.service, submissions.company).edit(tenant, "alice", "review")
     with pytest.raises(NotAuthor):
-        await submissions.edit(tenant, "bob", "review")
+        await Copies(submissions.service, submissions.company).edit(tenant, "bob", "review")
     assert await service.get(tenant, "bob", "review") is None
 
 
@@ -376,7 +377,7 @@ async def test_author_publishes_new_version_as_version_kind(
 ) -> None:
     await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", FILES, "skills/review")])
     await company.set_author(tenant, "review", "alice")
-    await submissions.edit(tenant, "alice", "review")
+    await Copies(submissions.service, submissions.company).edit(tenant, "alice", "review")
     changed = {**FILES, "references/checklist.md": b"- lint"}
     await service.import_files(tenant, "alice", "review", changed)
 
@@ -400,7 +401,7 @@ async def test_version_merge_waits_until_the_mirror_advances(
 ) -> None:
     await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", FILES, "skills/review")])
     await company.set_author(tenant, "review", "alice")
-    await submissions.edit(tenant, "alice", "review")
+    await Copies(submissions.service, submissions.company).edit(tenant, "alice", "review")
     changed = {**FILES, "references/checklist.md": b"- lint"}
     await service.import_files(tenant, "alice", "review", changed)
     await submissions.publish(tenant, "alice", "review")
@@ -424,7 +425,7 @@ async def test_version_merged_without_a_change_settles_on_the_next_refresh(
 ) -> None:
     await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", FILES, "skills/review")])
     await company.set_author(tenant, "review", "alice")
-    await submissions.edit(tenant, "alice", "review")
+    await Copies(submissions.service, submissions.company).edit(tenant, "alice", "review")
     await service.import_files(tenant, "alice", "review", {**FILES, "references/checklist.md": b"- lint"})
     await submissions.publish(tenant, "alice", "review")
     publisher.states[1] = "merged"
@@ -434,7 +435,7 @@ async def test_version_merged_without_a_change_settles_on_the_next_refresh(
     assert [s.pull.state for s in await submissions.refresh(tenant)] == ["merged"]
     assert await submissions.for_user(tenant, "alice") == {}
     assert (await company.get(tenant, "review")).version == 1
-    await submissions.edit(tenant, "alice", "review")
+    await Copies(submissions.service, submissions.company).edit(tenant, "alice", "review")
     await service.import_files(tenant, "alice", "review", {**FILES, "references/checklist.md": b"- docs"})
     assert (await submissions.publish(tenant, "alice", "review")).pull.number == 2
 
@@ -557,7 +558,7 @@ async def test_a_copy_of_a_marketplace_skill_can_be_deleted(
 ) -> None:
     await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", FILES, "skills/review")])
     await company.set_author(tenant, "review", "alice")
-    await submissions.edit(tenant, "alice", "review")
+    await Copies(submissions.service, submissions.company).edit(tenant, "alice", "review")
 
     assert await service.delete(tenant, "alice", "review") is True
     assert await company.get(tenant, "review") is not None
@@ -575,7 +576,7 @@ async def test_check_names_the_kind_or_refuses_as_publish_would_and_opens_nothin
 
     await company.sync(tenant, "contrib", "c1", [MirroredSkill("mine", FILES, "skills/mine")])
     await company.set_author(tenant, "mine", "alice")
-    await submissions.edit(tenant, "alice", "mine")
+    await Copies(submissions.service, submissions.company).edit(tenant, "alice", "mine")
     with pytest.raises(NothingToSubmit):
         await submissions.check(tenant, "alice", "mine")
     assert publisher.proposed == []
@@ -645,3 +646,96 @@ def test_the_names_that_moved_still_import_from_their_old_modules() -> None:
     assert submissions.BLOCKING_STATES is store.BLOCKING_STATES and "BLOCKING_STATES" in submissions.__all__
     assert company.NameTaken is service.NameTaken
     assert issubclass(company.NameTaken, SkillError)
+
+
+class RacingPublisher(FakePublisher):
+    """Runs ``meanwhile`` once while GitHub is read, as an author acting during a poll does."""
+
+    meanwhile = None
+
+    async def status(self, number: int) -> PullRequest:
+        pull = await super().status(number)
+        if self.meanwhile is not None:
+            act, self.meanwhile = self.meanwhile, None
+            await act()
+        return pull
+
+
+@pytest.mark.parametrize("state", ["checks_failed", "merged"])
+async def test_refresh_leaves_a_submission_published_again_meanwhile(
+    service: SkillService, company: CompanySkills, tenant: str, state: SubmissionState
+) -> None:
+    publisher = RacingPublisher()
+    submissions = Submissions(service, company, publisher)
+    await service.import_files(tenant, "alice", "review", FILES)
+    await submissions.publish(tenant, "alice", "review", notes="first")
+    publisher.states[1] = state
+
+    async def publish_again() -> None:
+        await service.import_files(tenant, "alice", "review", {**FILES, "references/checklist.md": b"- lint"})
+        await submissions.publish(tenant, "alice", "review", notes="second")
+
+    publisher.meanwhile = publish_again
+
+    assert await submissions.refresh(tenant) == []
+
+    kept = (await submissions.for_user(tenant, "alice"))["review"]
+    personal = await service.get(tenant, "alice", "review")
+    assert personal is not None
+    assert (kept.revision, kept.notes, kept.pull.number, kept.pull.state) == (personal.revision, "second", 2, "open")
+
+
+async def test_refresh_does_not_bring_back_the_submission_of_a_skill_deleted_meanwhile(
+    service: SkillService, company: CompanySkills, tenant: str
+) -> None:
+    publisher = RacingPublisher()
+    submissions = Submissions(service, company, publisher)
+    await service.import_files(tenant, "alice", "review", FILES)
+    await submissions.publish(tenant, "alice", "review")
+    publisher.states[1] = "closed"
+    await submissions.refresh(tenant)
+    publisher.states[1] = "open"
+
+    async def delete() -> None:
+        await service.delete(tenant, "alice", "review")
+
+    publisher.meanwhile = delete
+
+    assert await submissions.refresh(tenant) == []
+    assert await submissions.for_user(tenant, "alice") == {}
+
+
+async def test_a_published_fork_edited_since_becomes_a_copy_of_its_own_company_skill(
+    submissions: Submissions, service: SkillService, company: CompanySkills, publisher: FakePublisher, tenant: str
+) -> None:
+    for version in range(1, 6):
+        files = {**FILES, "v.md": str(version).encode()}
+        await company.sync(tenant, "core", f"o{version}", [MirroredSkill("orig", files, "skills/orig")])
+    copies = Copies(service, company)
+    await copies.fork_company(tenant, "alice", "orig", "review")
+    submitted = await service.export_files(tenant, "alice", "review")
+    assert submitted is not None
+    await submissions.publish(tenant, "alice", "review")
+    await service.import_files(tenant, "alice", "review", {**submitted, "mine.md": b"mine"}, source={"kind": "editor"})
+    await merge(company, publisher, tenant, 1, submitted)
+    await submissions.refresh(tenant)
+
+    async def sync():
+        return (await copies.sync_states(tenant, "alice", await service.list(tenant, "alice")))["review"]
+
+    assert await sync() == Sync("personal_ahead", 1, 1)
+    await merge(company, publisher, tenant, 1, {**submitted, "theirs.md": b"theirs"})
+    assert await sync() == Sync("both_changed", 1, 2)
+
+
+async def test_a_forks_version_is_not_taken_for_its_own_company_skills(
+    service: SkillService, company: CompanySkills, tenant: str
+) -> None:
+    await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", FILES, "skills/review")])
+    await company.set_author(tenant, "review", "alice")
+    source = {"kind": "fork", "from": "orig", "from_namespace": "company", "company_version": 5}
+    await service.import_files(tenant, "alice", "review", {**FILES, "mine.md": b"mine"}, source=source)
+
+    states = await Copies(service, company).sync_states(tenant, "alice", await service.list(tenant, "alice"))
+
+    assert states == {"review": Sync("personal_ahead", None, 1)}

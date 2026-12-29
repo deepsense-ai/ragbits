@@ -3927,6 +3927,7 @@ export declare class SkillsClient {
         files?: Record<string, string | null>;
         newName?: string;
         baseRevision?: string | null;
+        create?: boolean;
     }): Promise<SkillDetail>;
     importZip(zipBase64: string, name?: string): Promise<SkillSummary>;
     importFiles(name: string, files: UploadEntry[]): Promise<SkillSummary>;

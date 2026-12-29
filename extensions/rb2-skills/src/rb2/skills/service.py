@@ -32,7 +32,15 @@ from .bundle import (
     validate_name,
     write_zip,
 )
-from .store import COMPANY_SKILLS, RenameRefused, SkillChanged, SkillRecord, SkillStore, refuse_rename_in
+from .store import (
+    COMPANY_SKILLS,
+    RenameRefused,
+    SkillAlreadyExists,
+    SkillChanged,
+    SkillRecord,
+    SkillStore,
+    refuse_rename_in,
+)
 
 #: How many skills one user may keep. A skill is a line in the user's own menu on every turn, so
 #: the ceiling is a prompt-size guard as much as a storage one.
@@ -193,6 +201,7 @@ class SkillService:
         new_name: str | None = None,
         source: Mapping[str, Any] | None = None,
         base_revision: str | None = None,
+        create: bool = False,
     ) -> SkillRecord:
         """The editor's save: ``SKILL.md`` and the changed ``files``, the rest carried over, one new revision.
 
@@ -206,8 +215,12 @@ class SkillService:
         ``new_name``, when it differs from ``name``, renames the skill in the same revision
         (:meth:`rename`). ``base_revision`` is the revision the editor loaded: the save is refused
         with :class:`~.store.SkillChanged`, and never creates a skill, unless ``name`` is still at it.
+        ``create`` is the save of a new skill: :class:`~.store.SkillAlreadyExists` when the person
+        has one called ``name``.
         """
         record = await self.store.aget(tenant_id, user_id, name)
+        if create and record is not None:
+            raise SkillAlreadyExists(f"you already have a skill called {name!r}; pick another name")
         if base_revision is not None and (record is None or record.revision != base_revision):
             raise SkillChanged()
         stored = None if record is None else await self.store.aexport(record)
@@ -236,6 +249,7 @@ class SkillService:
                 name,
                 next_files,
                 source=source or {"kind": "editor"},
+                replace_existing=not create,
                 company_names=True,
                 base_revision=base_revision,
             )

@@ -91,6 +91,8 @@ class SaveRequest(BaseModel):
     new_name: str | None = Field(default=None, min_length=1, max_length=64)
     #: The revision the editor loaded; the save is refused with 409 when the skill is no longer at it.
     base_revision: str | None = Field(default=None, min_length=1, max_length=64)
+    #: The save of a new skill; refused with 409 when the caller already has one called ``name``.
+    create: bool = False
 
 
 class RenameRequest(BaseModel):
@@ -386,7 +388,8 @@ async def api_save_skill(body: SaveRequest, request: Request, principal: Princip
     parsed exactly as an upload is, so the same 422s and 409s apply, plus 422 for a binary file
     written, a file deleted that is not there, ``SKILL.md`` in ``files``, and a ``metadata.works_in``
     or ``metadata.tags`` the panel cannot show; 409 at the per-user limit for a new name, and when
-    ``base_revision`` is given and the skill is no longer at it (saved, renamed or deleted since).
+    ``base_revision`` is given and the skill is no longer at it (saved, renamed or deleted since), or
+    ``create`` is set and the caller already has a skill called ``name``.
     """
     service = _service(request)
     user_id = _identified(principal)
@@ -408,6 +411,7 @@ async def api_save_skill(body: SaveRequest, request: Request, principal: Princip
             new_name=body.new_name,
             source={"kind": "editor"},
             base_revision=body.base_revision,
+            create=body.create,
         )
     except LimitReached as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -479,7 +483,7 @@ async def api_export_skill(request: Request, name: str, principal: Principal = D
 async def api_delete_skill(request: Request, name: str, principal: Principal = Depends(get_principal)) -> Response:
     """Remove one of the caller's skills. Not theirs and not there read the same: 404.
 
-    409 while a pull request of it is open or has changes requested.
+    409 while a pull request of it is open, has changes requested or has failed checks.
     """
     service = _service(request)
     try:

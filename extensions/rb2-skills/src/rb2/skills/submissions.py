@@ -3,7 +3,7 @@
 GitHub is the source of truth, so publishing only *proposes*: a :class:`SkillPublisher` (the app's,
 over GitHub) opens a pull request and a :data:`~.store.SUBMISSIONS` row remembers it for the author.
 Publishing a skill for the first time and publishing a new version of one's own company skill are
-one action, :meth:`Submissions.publish`; :meth:`Submissions.edit` gives the author a personal
+one action, :meth:`Submissions.publish`; :meth:`.copies.Copies.edit` gives the author a personal
 working copy of their company skill to change first.
 
 A name is in review for one person at a time: publishing is refused while anyone else has a pull
@@ -34,12 +34,12 @@ from rb2.ext.record import now_utc
 
 from .bundle import SkillError
 from .company import CompanySkills, NameTaken, NoSuchSkill
-from .copies import Copies
 from .service import SkillService
 from .store import (
     BLOCKING_STATES,
     OPEN_STATES,
     PERSONAL_SKILLS,
+    SOURCE_LINK,
     SUBMISSIONS,
     SkillAlreadyExists,
     SkillChanged,
@@ -169,10 +169,6 @@ class Submissions:
         self.publisher = publisher
         self.db = service.store.db
 
-    async def edit(self, tenant_id: str, user_id: str, name: str) -> SkillRecord:
-        """The author's working copy of their company skill (:meth:`.copies.Copies.edit`)."""
-        return await Copies(self.service, self.company).edit(tenant_id, user_id, name)
-
     async def check(self, tenant_id: str, user_id: str, name: str) -> SubmissionKind:
         """What :meth:`publish` would open for the caller's skill ``name``, or the error it would refuse with."""
         return (await self._prepare(tenant_id, user_id, name))[2]
@@ -272,7 +268,8 @@ class Submissions:
 
         A pull request whose status cannot be read is logged and tried again next time. A merged one
         whose skill the mirror does not hold yet is kept as ``merged`` and settled by a later call
-        (:meth:`_merged`); this relies on the caller syncing the mirror before each call.
+        (:meth:`_merged`); this relies on the caller syncing the mirror before each call. A
+        submission published again, or dropped, while GitHub was read is left as it is now.
         """
         pending = await self.db.aread(
             lambda view: [
@@ -297,27 +294,47 @@ class Submissions:
             if pull == submission.pull:
                 continue
             updated = replace(submission, pull=pull, updated_at=now_utc())
-            if pull.state != "merged" or not await self._merged(tenant_id, user_id, updated, seen_merged=False):
-                await self.db.awrite(
-                    lambda txn, user_id=user_id, updated=updated: txn.put(
-                        SUBMISSIONS, (tenant_id, user_id, updated.name), self._row(updated)
-                    ),
-                    SUBMISSIONS.module_id,
-                    replicate=Context(tenant_id),
-                )
-                if pull.state == "merged":
-                    continue
-            changed.append(updated)
+            if pull.state == "merged":
+                if await self._merged(tenant_id, user_id, updated, seen_merged=False):
+                    changed.append(updated)
+                else:
+                    await self._record_state(tenant_id, user_id, updated)
+            elif await self._record_state(tenant_id, user_id, updated):
+                changed.append(updated)
         return changed
 
+    @staticmethod
+    def _current_row(view: ReadView, tenant_id: str, user_id: str, submission: Submission) -> dict[str, Any] | None:
+        """The stored row of ``submission``; ``None`` when it was dropped or published again since it was read."""
+        row = view.get(SUBMISSIONS, (tenant_id, user_id, submission.name))
+        if row is None or (str(row["revision"]), int(row["number"])) != (submission.revision, submission.pull.number):
+            return None
+        return row
+
+    async def _record_state(self, tenant_id: str, user_id: str, submission: Submission) -> bool:
+        """Store the pull request's new state; ``False`` when the row is no longer this submission's."""
+
+        def write(txn: WriteView) -> bool:
+            row = self._current_row(txn, tenant_id, user_id, submission)
+            if row is None:
+                return False
+            pull = submission.pull
+            state = {"state": pull.state, "url": pull.url, "updated_at": submission.updated_at}
+            txn.put(SUBMISSIONS, (tenant_id, user_id, submission.name), {**row, **state})
+            return True
+
+        return await self.db.awrite(write, SUBMISSIONS.module_id, replicate=Context(tenant_id))
+
     async def _merged(self, tenant_id: str, user_id: str, submission: Submission, *, seen_merged: bool) -> bool:
-        """Settle a merged submission; ``False`` while the mirror does not hold the merged skill yet.
+        """Settle a merged submission; ``False`` while the mirror does not hold the merged skill yet,
+        or when the author published again meanwhile (the next refresh reads that submission).
 
         A ``version`` is held once the mirror's version has moved past the one it was proposed
         against, or, when an earlier refresh already saw it merged and the mirror was synced since,
         as is: a merge that changed nothing leaves the version where it was. A ``publish`` waits for
         the mirror to hold the name; if the mirror names someone else as its author, the name is not
-        the publisher's, and their personal copy is left alone.
+        the publisher's, and their personal copy is left alone. A personal skill edited since it was
+        first published stays, now as a copy of the version just mirrored, whatever it was forked from.
         """
         skill = await self.company.get(tenant_id, submission.name)
         if skill is None:
@@ -330,28 +347,36 @@ class Submissions:
                 submission.name,
                 user_id,
             )
-            await self.db.awrite(
-                lambda txn: txn.delete(SUBMISSIONS, (tenant_id, user_id, submission.name)),
-                SUBMISSIONS.module_id,
-                replicate=Context(tenant_id),
-            )
-            return True
+
+            def drop(txn: WriteView) -> bool:
+                if self._current_row(txn, tenant_id, user_id, submission) is None:
+                    return False
+                return txn.delete(SUBMISSIONS, (tenant_id, user_id, submission.name))
+
+            return await self.db.awrite(drop, SUBMISSIONS.module_id, replicate=Context(tenant_id))
         if submission.kind == "publish" and skill.author is None:
             await self.company.set_author(tenant_id, submission.name, user_id)
         if skill.tier == "contrib":
             await self.company.add(tenant_id, user_id, submission.name)
 
-        def write(txn: WriteView) -> bool:
-            personal = txn.get(PERSONAL_SKILLS, (tenant_id, user_id, submission.name))
+        def write(txn: WriteView) -> tuple[bool, bool]:
+            if self._current_row(txn, tenant_id, user_id, submission) is None:
+                return False, False
+            key = (tenant_id, user_id, submission.name)
+            personal = txn.get(PERSONAL_SKILLS, key)
             retired = personal is not None and personal["revision"] == submission.revision
             if retired:
-                retire_row(txn, tenant_id, user_id, submission.name)
-            txn.delete(SUBMISSIONS, (tenant_id, user_id, submission.name))
-            return retired
+                retire_row(txn, *key)
+            elif personal is not None and submission.kind == "publish":
+                source = {k: v for k, v in (personal.get("source") or {}).items() if k not in SOURCE_LINK}
+                txn.put(PERSONAL_SKILLS, key, {**personal, "source": {**source, "company_version": skill.version}})
+            txn.delete(SUBMISSIONS, key)
+            return True, retired
 
-        if await self.db.awrite(write, SUBMISSIONS.module_id, replicate=Context(tenant_id)):
+        settled, retired = await self.db.awrite(write, SUBMISSIONS.module_id, replicate=Context(tenant_id))
+        if retired:
             await self.service.store.collect()
-        return True
+        return settled
 
     @staticmethod
     def _row(submission: Submission) -> dict[str, Any]:

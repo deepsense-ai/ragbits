@@ -33,7 +33,7 @@ import {
     type SkillSummary,
     type SkillsUiText,
 } from './api'
-import { capitalised, COMING_SOON, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, shippedLocked, StatusBadge, Switch, SyncPill, WithTip } from './controls'
+import { capitalised, COMING_SOON, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, shippedLocked, SOMEONE_ELSE, StatusBadge, Switch, SyncPill, WithTip } from './controls'
 import { ConfirmDialog, ForkDialog } from './SkillDialogs'
 import { FileBlock } from './FileCard'
 import type { EditorTarget } from './SkillEditor'
@@ -416,8 +416,9 @@ export function SkillPage({
     const taken = namespace === 'personal' && marketplace && !marketplace.mine ? marketplace : null
     const sync = copyOf ? summary?.sync : ownCompany ? copy?.sync : null
     const syncVersion = copyOf?.version ?? company?.version ?? 0
-    const baseVersion = summary?.base_version ?? (typeof summary?.source?.company_version === 'number' ? summary.source.company_version : null)
     const forkedFrom = typeof summary?.source?.from === 'string' ? summary.source.from : null
+    // A fork's `company_version` is the version of the skill it was forked from, not of this one.
+    const baseVersion = summary?.base_version ?? (forkedFrom === null && typeof summary?.source?.company_version === 'number' ? summary.source.company_version : null)
     const tier = namespace === 'company' ? (company?.tier ?? null) : namespace
     const check = usePublishCheck(name, `${summary?.revision ?? ''}:${summary?.submission?.state ?? ''}`, namespace === 'personal' && !copyOf && publishing ? checkPublish : undefined)
     const ownSkill = ownCompany ? company : copyOf
@@ -426,7 +427,7 @@ export function SkillPage({
 
     const about: [string, string][] = []
     if (namespace === 'company') {
-        const owner = company?.tier === 'core' ? ui.core_owner : company?.mine ? 'You' : (company?.author.display_name ?? company?.author.id ?? null)
+        const owner = company?.tier === 'core' ? ui.core_owner : company?.mine ? 'You' : company ? (company.author.display_name ?? SOMEONE_ELSE) : null
         if (owner) about.push(['Owner', owner])
         if (company) about.push(['Version', String(company.version)])
         const updated = company?.updated_at ?? company?.synced_at
@@ -515,6 +516,7 @@ export function SkillPage({
                               />
                           </>
                       )}
+                {onExport && <Action label="Export" ariaLabel={`Export ${name}`} busy={busy} onClick={() => onExport(namespace, name)} testId="page-export" />}
                 {onDelete && (
                     <Action
                         label="Delete"
