@@ -78,6 +78,12 @@ async def test_prompt_with_bool_output():
     prompt = TestPrompt()
     assert await prompt.parse_response("true") is True
     assert await prompt.parse_response("false") is False
+    assert await prompt.parse_response(" True\n") is True
+    assert await prompt.parse_response("\tNO ") is False
+
+    for invalid in ("   ", "t rue"):
+        with pytest.raises(ResponseParsingError):
+            await prompt.parse_response(invalid)
 
     with pytest.raises(ResponseParsingError):
         await prompt.parse_response("a")
