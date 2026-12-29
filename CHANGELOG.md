@@ -5,6 +5,27 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Ragbits v1 has its own history on the `v1` branch.
 
+## [Unreleased]
+
+### Added
+
+- `rb2.cite_document(document_id, title, metadata=None)` lets a tool name a document its answer
+  rests on. The next assistant message shows it as a label.
+- The skills panel has Marketplace, Core, Personal and Submissions tabs and a page for each
+  skill. People can edit every text file of a skill, rename it, fork a company or shipped skill,
+  and pull the marketplace version over their copy. A check says why a submission would be refused.
+- `skills(ui=SkillsUi(...))` sets the panel's words, tags and links to other clients.
+- `MirroredSkill` takes `url` and `updated_at`, and submissions can be in the `checks_failed` state.
+- `@ragbits/chat` exports `useToast` and `ToastProvider`, and extension panels can use `size="wide"`.
+
+### Changed
+
+- `GET /api/skills/company` returns typed entries.
+
+### Fixed
+
+- Saving a new skill under a name the person already uses is refused instead of replacing it.
+
 ## [2.0.0rc2] — 2026-12-20
 
 ### Added

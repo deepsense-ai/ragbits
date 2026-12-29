@@ -186,6 +186,8 @@ def chat_scenes(page: Page) -> None:
     send(page, "I'd like a refund for order A-10432")
     save(page, "skills-refund")
     workspace(page, "Skills")
+    page.get_by_role("tab", name="Core").click()
+    page.wait_for_timeout(500)
     save(page, "skills-panel")
 
     # memory
