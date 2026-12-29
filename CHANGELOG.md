@@ -10,7 +10,8 @@ Ragbits v1 has its own history on the `v1` branch.
 ### Fixed
 
 - Lists in chat messages show their numbers and bullets in applications that use Tailwind CSS.
-  A task shows its checkbox without a bullet beside it.
+  A task shows its checkbox without a bullet beside it, and long numbers such as `2026.` get
+  the room they need.
 - An answer that is only a number and a full stop, such as `6.`, no longer shows as an empty
   message.
 

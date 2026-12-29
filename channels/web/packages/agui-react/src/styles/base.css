@@ -912,8 +912,11 @@
 }
 /* A CSS reset (Tailwind's preflight) takes the markers off every list. They are named here, not
    `revert`ed: the timeline is made of lists too, so the browser would count its levels as well and
-   draw a first-level bullet as the third level's square. */
+   draw a first-level bullet as the third level's square.
+   Numbers hang in the padding, so a list with long ones (Markdown counts the digits) gets more. */
 .agui-md ol {
+    --agui-md-digits: 0;
+    padding-left: max(1.5rem, calc(var(--agui-md-digits) * 1ch + 0.75em));
     list-style: decimal;
 }
 .agui-md ul {

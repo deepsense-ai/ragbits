@@ -78,10 +78,41 @@ describe('Markdown keeps a lone number as text', () => {
         expect(list?.querySelector('li')?.textContent).toBe('Yes')
     })
 
+    it('keeps a number that starts a streaming list a list, and text once the answer ends there', () => {
+        const { container, rerender } = render(<Markdown text="1." streaming />)
+        expect(container.querySelector('ol')).not.toBeNull()
+        rerender(<Markdown text="1. First" streaming />)
+        expect(container.querySelector('ol > li')?.textContent).toBe('First')
+        rerender(<Markdown text="1." />)
+        expect(container.querySelector('ol')).toBeNull()
+    })
+
     it('still renders numbers on several lines as a list', () => {
         const { container } = render(<Markdown text={'1.\n2.'} />)
         expect(container.querySelectorAll('ol > li')).toHaveLength(2)
     })
+})
+
+describe('Markdown makes room for long list numbers', () => {
+    const digits = (text: string) => {
+        const { container } = render(<Markdown text={text} />)
+        return [...container.querySelectorAll('ol')].map((list) => list.style.getPropertyValue('--agui-md-digits'))
+    }
+
+    it.each([
+        ['two digits, which fit', '98. a\n99. b', ['']],
+        ['a long start', '2026. a', ['4']],
+        ['a list that grows past 99', '99. a\n100. b', ['3']],
+        ['a short list inside a long one', '2026. a\n      1. b', ['4', '']],
+    ])('%s', (_name, text, expected) => {
+        expect(digits(text)).toEqual(expected)
+    })
+})
+
+it('keeps the letters and roman numerals raw HTML asks for', () => {
+    const { container } = render(<Markdown text={['a', 'A', 'i', 'I', '1'].map((type) => `<ol type="${type}"><li>x</li></ol>`).join('')} />)
+    const numberings = [...container.querySelectorAll('ol')].map((list) => list.style.listStyleType)
+    expect(numberings).toEqual(['lower-alpha', 'upper-alpha', 'lower-roman', 'upper-roman', ''])
 })
 
 // jsdom applies no stylesheet, so these read base.css and match its selectors against what `marked`

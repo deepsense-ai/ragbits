@@ -709,9 +709,10 @@ export declare function JsonView({ value, className }: JsonViewProps): import("r
 export declare function tryFormatJson(raw: string): string;
 
 [channels/web/packages/agui-react/src/components/Markdown.tsx]
-export declare function Markdown({ text, className, }: {
+export declare function Markdown({ text, className, streaming, }: {
     text: string;
     className?: string;
+    streaming?: boolean;
 }): import("react").JSX.Element;
 export declare function plainText(markdown: string): string;
 
