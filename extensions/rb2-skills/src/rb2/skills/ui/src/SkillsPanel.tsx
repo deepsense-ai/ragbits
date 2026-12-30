@@ -41,10 +41,10 @@ import {
 } from './api'
 import { WORKS_IN, type WorksIn } from './frontmatter'
 import { Chip, type EditorTarget } from './SkillEditor'
-import { capitalised, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, SOMEONE_ELSE, StatusBadge, Switch, SyncPill, WithTip } from './controls'
+import { capitalised, COMING_SOON, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, SOMEONE_ELSE, StatusBadge, Switch, SyncPill, WithTip } from './controls'
 import { ManagePage } from './ManagePage'
 import { SkillPage, type SkillNamespace, type SkillPageTarget, type VersionSide } from './SkillPage'
-import { byName, companyStatus, latestSync, personalStatus, relativeTime } from './status'
+import { byInstalls, byName, companyStatus, latestSync, personalStatus, relativeTime } from './status'
 import { PickDialog, SubmitDialog, type SubmitTarget } from './submit'
 
 export type SkillsTab = 'marketplace' | 'core' | 'personal' | 'submissions'
@@ -424,6 +424,25 @@ function matches(filters: Filters, row: { name: string; description: string; on:
 
 const SELECT = `rounded-md border ${CONTROL_BORDER} bg-surface px-2 py-1 text-xs ${FOCUS_RING}`
 
+type MarketSort = 'name' | 'popularity'
+
+/** The order of the marketplace; votes are listed but cannot be picked until the server counts them. */
+function SortSelect({ sort, onChange }: { sort: MarketSort; onChange: (sort: MarketSort) => void }) {
+    const id = useId()
+    return (
+        <span className="flex items-center gap-1.5 text-xs text-ink-muted">
+            <label htmlFor={id}>Sort by:</label>
+            <select id={id} value={sort} onChange={(event) => onChange(event.target.value as MarketSort)} className={SELECT} data-testid="sort-marketplace">
+                <option value="name">Name</option>
+                <option value="popularity">Popularity</option>
+                <option value="votes" disabled>
+                    Votes ({COMING_SOON.toLowerCase()})
+                </option>
+            </select>
+        </span>
+    )
+}
+
 function Toolbar({
     filters,
     onChange,
@@ -625,6 +644,7 @@ export function SkillsPanel({
     }, [shownKey, managing])
     const [personalFilters, setPersonalFilters] = useState<Filters>(NO_FILTERS)
     const [marketFilters, setMarketFilters] = useState<Filters>(NO_FILTERS)
+    const [marketSort, setMarketSort] = useState<MarketSort>('name')
     const [picking, setPicking] = useState(false)
     const [versionNotesFor, setVersionNotesFor] = useState<string | null>(null)
     const [deleteFor, setDeleteFor] = useState<string | null>(null)
@@ -695,7 +715,7 @@ export function SkillsPanel({
     const shipped = byName(listing?.skills.filter((skill) => skill.namespace === 'shipped') ?? [])
     const personal = byName(listing?.skills.filter((skill) => skill.namespace === 'personal') ?? [])
     const core = company ? byName(company.filter((skill) => skill.tier === 'core')) : null
-    const market = company ? byName(company.filter((skill) => skill.tier === 'contrib')) : null
+    const market = company ? (marketSort === 'popularity' ? byInstalls : byName)(company.filter((skill) => skill.tier === 'contrib')) : null
     // A copy is a personal skill named like one of the caller's own company skills; it shows its
     // sync pill instead of when it was updated, and nothing from a server that does not send it.
     const ownCompany = (name: string) => company?.find((entry) => entry.name === name && entry.mine) ?? null
@@ -945,7 +965,9 @@ export function SkillsPanel({
             ) ?? []
         body = (
             <>
-                <Toolbar filters={marketFilters} onChange={setMarketFilters} searchLabel="Search the marketplace" appName={ui.app_name} onOffNote={ui.on_off_note} tags={ui.tags ?? []} owner />
+                <Toolbar filters={marketFilters} onChange={setMarketFilters} searchLabel="Search the marketplace" appName={ui.app_name} onOffNote={ui.on_off_note} tags={ui.tags ?? []} owner>
+                    <SortSelect sort={marketSort} onChange={setMarketSort} />
+                </Toolbar>
                 {market === null ? (
                     !shown && loading
                 ) : market.length === 0 ? (

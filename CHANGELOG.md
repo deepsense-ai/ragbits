@@ -14,6 +14,7 @@ Ragbits v1 has its own history on the `v1` branch.
 - The skills panel has Marketplace, Core, Personal and Submissions tabs and a page for each
   skill. People can edit every text file of a skill, rename it, fork a company or shipped skill,
   and pull the marketplace version over their copy. A check says why a submission would be refused.
+- The Marketplace tab of the skills panel can be sorted by name or by popularity (installs).
 - `skills(ui=SkillsUi(...))` sets the panel's words, tags and links to other clients.
 - `MirroredSkill` takes `url` and `updated_at`, and submissions can be in the `checks_failed` state.
 - `@ragbits/chat` exports `useToast` and `ToastProvider`, and extension panels can use `size="wide"`.

@@ -50,6 +50,11 @@ export function byName<T extends { name: string }>(skills: readonly T[]): T[] {
     return [...skills].sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** The most added first; equal counts, and skills from a server that does not count, by name. */
+export function byInstalls(skills: readonly CompanySkill[]): CompanySkill[] {
+    return byName(skills).sort((a, b) => (b.counts?.installs ?? 0) - (a.counts?.installs ?? 0))
+}
+
 /** The newest `synced_at` of the company skills, or null when none was ever synced. */
 export function latestSync(skills: readonly CompanySkill[]): string | null {
     let latest: string | null = null
