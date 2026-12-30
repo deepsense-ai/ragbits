@@ -4,7 +4,7 @@ import types
 import uuid
 import warnings
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import timedelta
@@ -129,7 +129,8 @@ class AgentOptions(Options, Generic[LLMClientOptionsT]):
     parallel_tool_calling: bool = False
     """Whether to run the tools concurrently if multiple of them are requested by an LLM. Synchronous tools will be
     run in a separate thread using `asyncio.to_thread`. If a tool fails or the run is cancelled, the tools that are
-    still running are cancelled."""
+    still running are cancelled, and the run waits for them to stop. Synchronous tools can't be cancelled and will run
+    to the end. A cancelled tool may have done part of its work, so tools with side effects should be safe to retry."""
 
 
 DepsT = TypeVar("DepsT")
@@ -342,6 +343,9 @@ class AgentResultStreaming(
 
         except StopAsyncIteration:
             raise
+
+    async def aclose(self) -> None:
+        await self._generator.aclose()
 
 
 class Agent(
@@ -699,22 +703,23 @@ class Agent(
         metadata: dict = {}
 
         # Stream all items
-        async for item in generator:
-            if isinstance(item, str):
-                accumulated_content += item
-            elif isinstance(item, ToolCallResult):
-                tool_call_results.append(item)
-            elif isinstance(item, Usage):
-                usage = item
-            elif isinstance(item, BasePrompt):
-                prompt_with_history = item
-            elif isinstance(item, SimpleNamespace):
-                result_dict = getattr(item, "result", {})
-                accumulated_content = result_dict.get("content", accumulated_content)
-                metadata = result_dict.get("metadata", metadata)
-                tool_call_results = result_dict.get("tool_calls", tool_call_results) or []
+        async with aclosing(generator):
+            async for item in generator:
+                if isinstance(item, str):
+                    accumulated_content += item
+                elif isinstance(item, ToolCallResult):
+                    tool_call_results.append(item)
+                elif isinstance(item, Usage):
+                    usage = item
+                elif isinstance(item, BasePrompt):
+                    prompt_with_history = item
+                elif isinstance(item, SimpleNamespace):
+                    result_dict = getattr(item, "result", {})
+                    accumulated_content = result_dict.get("content", accumulated_content)
+                    metadata = result_dict.get("metadata", metadata)
+                    tool_call_results = result_dict.get("tool_calls", tool_call_results) or []
 
-            yield item
+                yield item
 
         # Build AgentResult for post-run hooks
         if prompt_with_history is not None:
@@ -828,21 +833,23 @@ class Agent(
                     has_pending_confirmation = False
                     current_turn_confirmation_ids: set[str] = set()
 
-                    async for result in self._execute_tool_calls(
-                        tool_chunks, tools_mapping, context, options.parallel_tool_calling
-                    ):
-                        yield result
-                        if isinstance(result, ConfirmationRequest):
-                            # Mark that we have a pending confirmation
-                            has_pending_confirmation = True
-                            current_turn_confirmation_ids.add(result.confirmation_id)
-                        elif isinstance(result, ToolCallResult):
-                            # Add ALL tool results to history (including pending confirmations)
-                            # This allows the agent to see them in the next turn
-                            prompt_with_history = prompt_with_history.add_tool_use_message(
-                                id=result.id, name=result.name, arguments=result.arguments, result=result.result
-                            )
-                            returned_tool_call = True
+                    # Closing this generator has to close the tool calls too, so that no tool is left running.
+                    async with aclosing(
+                        self._execute_tool_calls(tool_chunks, tools_mapping, context, options.parallel_tool_calling)
+                    ) as results:
+                        async for result in results:
+                            yield result
+                            if isinstance(result, ConfirmationRequest):
+                                # Mark that we have a pending confirmation
+                                has_pending_confirmation = True
+                                current_turn_confirmation_ids.add(result.confirmation_id)
+                            elif isinstance(result, ToolCallResult):
+                                # Add ALL tool results to history (including pending confirmations)
+                                # This allows the agent to see them in the next turn
+                                prompt_with_history = prompt_with_history.add_tool_use_message(
+                                    id=result.id, name=result.name, arguments=result.arguments, result=result.result
+                                )
+                                returned_tool_call = True
 
                     # If we have pending confirmations, prepare for text-only summary generation
                     if has_pending_confirmation:

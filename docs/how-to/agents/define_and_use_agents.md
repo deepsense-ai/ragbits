@@ -235,6 +235,24 @@ async def main() -> None:
             print(chunk, end="", flush=True)
 ```
 
+### Stopping a stream early
+If you stop reading before the stream has ended, call `aclose()` to end the run:
+
+```python
+stream = agent.run_streaming(WeatherPromptInput(location="Paris"))
+async for chunk in stream:
+    if isinstance(chunk, ToolCallResult):
+        break
+await stream.aclose()
+```
+
+With `parallel_tool_calling=True`, other tools may still be running at that point. `aclose()` cancels them and waits for
+them to stop. The same happens when one of the tools fails or the run is cancelled, for example by a timeout.
+
+!!! warning
+    Synchronous tools run in threads, which can't be cancelled, so they always run to the end. A cancelled async tool may
+    have done part of its work. If a tool has side effects, such as sending an email, make sure it is safe to retry.
+
 ## Streaming custom events from tools
 Tools can emit custom events during execution that are surfaced through the streaming loop.
 To do this, define your tool as an async generator that yields intermediate events and a final
