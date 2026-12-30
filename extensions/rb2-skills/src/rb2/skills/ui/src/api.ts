@@ -58,7 +58,10 @@ export type AuthorStatus =
     | 'not_accepted'
     | 'removal_in_review'
 
-/** One company skill with what the caller has done with it. `counts` and `author.display_name` are `null` until built. */
+/**
+ * One company skill with what the caller has done with it. `counts` is `null` for core skills and from an older
+ * server; `counts.votes` and `author.display_name` are `null` until built.
+ */
 export interface CompanySkill {
     name: string
     description: string

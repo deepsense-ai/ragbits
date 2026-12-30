@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import builtins
 import logging
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -212,6 +213,12 @@ class CompanySkills:
         """Every ``core`` skill's name plus the ``contrib`` ones this person added."""
         records = await self.store.db.aread(lambda view: load_company_for(view, tenant_id, user_id))
         return {record.name for record in records}
+
+    async def add_counts(self, tenant_id: str) -> Counter[str]:
+        """How many people have added each ``contrib`` skill; a skill nobody added counts 0."""
+        return await self.store.db.aread(
+            lambda view: Counter(key[2] for key, _ in view.prefix(COMPANY_ADDS, tenant_id))
+        )
 
     async def export(self, tenant_id: str, name: str) -> dict[str, bytes] | None:
         skill = await self.get(tenant_id, name)

@@ -328,6 +328,17 @@ function NotRunChip({ skill }: { skill: SkillSummary }) {
     )
 }
 
+/** How many people added a contrib skill; nothing for none, or from a server that does not count. */
+function Installs({ skill }: { skill: CompanySkill }) {
+    const installs = skill.counts?.installs
+    if (!installs) return null
+    return (
+        <span className="shrink-0 text-xs text-ink-faint" data-testid={`installs-${skill.name}`}>
+            {installs} {installs === 1 ? 'install' : 'installs'}
+        </span>
+    )
+}
+
 /** One row in the fixed slots every tab shares; an empty slot keeps its width. A `toggle` slot is only there for a host without pages. */
 function Row({ testId, tier, skill, a, b, button, toggle }: { testId: string; tier?: string; skill: ReactNode; a?: ReactNode; b?: ReactNode; button?: ReactNode; toggle?: ReactNode }) {
     if (toggle === undefined) {
@@ -948,7 +959,7 @@ export function SkillsPanel({
                                 key={skill.name}
                                 testId={`company-skill-${skill.name}`}
                                 tier={skill.tier}
-                                skill={<SkillCell title={`/${skill.name}`} description={skill.description} />}
+                                skill={<SkillCell title={`/${skill.name}`} description={skill.description} badges={<Installs skill={skill} />} />}
                                 a={<span data-testid={`owner-${skill.name}`}>{skill.mine ? 'You' : (skill.author.display_name ?? SOMEONE_ELSE)}</span>}
                                 b={skill.mine ? syncOf(skill.name) : <Updated name={skill.name} at={skill.updated_at ?? skill.synced_at} />}
                                 button={openButton ? openButton('company', skill.name) : <CompanyDetails skill={skill} />}

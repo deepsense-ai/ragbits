@@ -1,7 +1,7 @@
 """The typed answers of the company skill and submission routes, and the status an author sees.
 
 The models are the routes' ``response_model``, so the shape a client reads is the one written
-here. A field the server does not fill yet (``counts``, the author's ``display_name``) is
+here. A field the server does not fill yet (``counts.votes``, the author's ``display_name``) is
 there already, as ``null``, so a page can be built against the final shape.
 """
 
@@ -183,7 +183,14 @@ class CompanySkillResponse(BaseModel):
 
     @classmethod
     def of(
-        cls, skill: CompanySkill, *, added: bool, mine: bool, draft: bool, submission: Submission | None
+        cls,
+        skill: CompanySkill,
+        *,
+        added: bool,
+        mine: bool,
+        draft: bool,
+        submission: Submission | None,
+        installs: int | None = None,
     ) -> CompanySkillResponse:
         record = skill.record
         return cls(
@@ -213,6 +220,7 @@ class CompanySkillResponse(BaseModel):
             source_url=skill.url,
             tags=list(record.manifest.tags),
             works_in=record.manifest.works_in,
+            counts=None if installs is None else CompanySkillCounts(installs=installs),
             updated_at=skill.updated_at,
         )
 

@@ -2159,6 +2159,7 @@ BLOCK_KIND
 class CompanySkill(record: 'SkillRecord', tier: 'Tier', commit: 'str', author: 'str | None', version: 'int', synced_at: 'datetime | None' = None, url: 'str | None' = None, updated_at: 'datetime | None' = None) -> None
 class CompanySkills(service: 'SkillService') -> 'None'
   async add(self, tenant_id: 'str', user_id: 'str', name: 'str') -> 'None'
+  async add_counts(self, tenant_id: 'str') -> 'Counter[str]'
   async added_names(self, tenant_id: 'str', user_id: 'str') -> 'set[str]'
   async authored(self, tenant_id: 'str', user_id: 'str') -> 'builtins.list[CompanySkill]'
   async export(self, tenant_id: 'str', name: 'str') -> 'dict[str, bytes] | None'

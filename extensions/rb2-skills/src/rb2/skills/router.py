@@ -504,6 +504,7 @@ async def api_company_skills(request: Request, principal: Principal = Depends(ge
     added = await company.added_names(principal.tenant_key, user_id)
     personal = {record.name for record in await _service(request).list(principal.tenant_key, user_id)}
     submissions = await _submissions_of(request, principal)
+    installs = await company.add_counts(principal.tenant_key)
     entries = []
     for skill in sorted(skills, key=lambda s: (s.tier != "core", s.record.name)):
         name = skill.record.name
@@ -515,6 +516,7 @@ async def api_company_skills(request: Request, principal: Principal = Depends(ge
                 mine=mine,
                 draft=mine and name in personal,
                 submission=submissions.get(name),
+                installs=installs[name] if skill.tier == "contrib" else None,
             )
         )
     return CompanySkillsResponse(format=FORMAT_VERSION, skills=entries)

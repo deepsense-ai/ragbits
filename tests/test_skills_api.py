@@ -487,9 +487,9 @@ def test_the_company_listing_and_a_submission_validate_against_their_models(publ
     handbook, reviewer = first.skills
     assert (handbook.author.id, reviewer.author.id) == (None, "alice")
     assert all(s.commit == "c1" and s.synced_at is not None for s in first.skills)
-    assert all(
-        s.author.display_name is None and s.tags == [] and s.works_in is None and s.counts is None for s in first.skills
-    )
+    assert all(s.author.display_name is None and s.tags == [] and s.works_in is None for s in first.skills)
+    assert handbook.counts is None
+    assert reviewer.counts is not None and (reviewer.counts.installs, reviewer.counts.votes) == (0, None)
     assert (handbook.status, reviewer.status) == ("published", "published")
 
     assert c.post("/api/skills/company/edit", json={"name": "reviewer"}).status_code == 201
@@ -505,6 +505,25 @@ def test_the_company_listing_and_a_submission_validate_against_their_models(publ
     assert reviewer.submission == submission and reviewer.status == "in_review"
     listed = next(s for s in c.get("/api/skills").json()["skills"] if s["namespace"] == "personal")
     assert SubmissionResponse.model_validate(listed["submission"]) == submission
+
+
+def test_the_company_listing_counts_the_people_who_added_a_contrib_skill(publishing_as) -> None:
+    def installs(c: TestClient) -> int:
+        listed = c.get("/api/skills/company").json()["skills"]
+        return next(s for s in listed if s["name"] == "reviewer")["counts"]["installs"]
+
+    with publishing_as("alice") as alice:
+        assert alice.put("/api/skills/company/added", params={"name": "reviewer"}).status_code == 204
+        assert installs(alice) == 1
+    with publishing_as("bob") as bob:
+        assert bob.put("/api/skills/company/added", params={"name": "reviewer"}).status_code == 204
+        assert installs(bob) == 2
+    with publishing_as("alice") as alice:
+        assert installs(alice) == 2
+    with publishing_as("bob") as bob:
+        assert bob.delete("/api/skills/company/added", params={"name": "reviewer"}).status_code == 204
+    with publishing_as("alice") as alice:
+        assert installs(alice) == 1
 
 
 def test_adding_a_contrib_skill_puts_it_in_the_listing_and_export_returns_its_zip(
