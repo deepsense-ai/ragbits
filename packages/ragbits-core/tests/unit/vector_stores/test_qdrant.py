@@ -1,8 +1,9 @@
 from unittest.mock import AsyncMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
+from qdrant_client import AsyncQdrantClient
 from qdrant_client.http import models
 from qdrant_client.models import Distance
 
@@ -28,6 +29,15 @@ def mock_qdrant_euclid_store() -> QdrantVectorStore:
         index_name="test_collection",
         embedder=NoopEmbedder(return_values=[[[0.1, 0.2, 0.3]]], image_return_values=[[[0.7, 0.8, 0.9]]]),
         distance_method=Distance.EUCLID,
+    )
+
+
+@pytest.fixture
+def local_qdrant_store() -> QdrantVectorStore:
+    return QdrantVectorStore(
+        client=AsyncQdrantClient(location=":memory:"),
+        index_name="test_collection",
+        embedder=NoopEmbedder(),
     )
 
 
@@ -236,8 +246,36 @@ async def test_remove(mock_qdrant_store: QdrantVectorStore) -> None:
     mock_qdrant_store._client.delete.assert_called_once()  # type: ignore
     mock_qdrant_store._client.delete.assert_called_with(  # type: ignore
         collection_name="test_collection",
-        points_selector=models.PointIdsList(points=["1c7d6b27-4ef1-537c-ad7c-676edb8bc8a8"]),
+        points_selector=models.FilterSelector(
+            filter=models.Filter(must=[models.HasIdCondition(has_id=["1c7d6b27-4ef1-537c-ad7c-676edb8bc8a8"])])
+        ),
     )
+
+
+async def test_remove_skips_missing_ids(local_qdrant_store: QdrantVectorStore) -> None:
+    removed = [VectorStoreEntry(id=uuid4(), text="foo"), VectorStoreEntry(id=uuid4(), text="bar")]
+    kept = VectorStoreEntry(id=uuid4(), text="baz")
+    await local_qdrant_store.store([*removed, kept])
+
+    # The missing IDs come before the existing ones, so stopping at the first missing ID would leave entries behind.
+    await local_qdrant_store.remove([uuid4(), removed[0].id, uuid4(), removed[1].id])
+
+    assert [entry.id for entry in await local_qdrant_store.list()] == [kept.id]
+
+
+@pytest.mark.parametrize("ids", [[], [UUID("1c7d6b27-4ef1-537c-ad7c-676edb8bc8a8")]], ids=["no ids", "only missing"])
+async def test_remove_nothing_to_remove(local_qdrant_store: QdrantVectorStore, ids: list[UUID]) -> None:
+    entry = VectorStoreEntry(id=uuid4(), text="foo")
+    await local_qdrant_store.store([entry])
+
+    await local_qdrant_store.remove(ids)
+
+    assert [e.id for e in await local_qdrant_store.list()] == [entry.id]
+
+
+async def test_remove_raises_when_collection_is_missing(local_qdrant_store: QdrantVectorStore) -> None:
+    with pytest.raises(ValueError, match="test_collection not found"):
+        await local_qdrant_store.remove([uuid4()])
 
 
 async def test_list(mock_qdrant_store: QdrantVectorStore) -> None:

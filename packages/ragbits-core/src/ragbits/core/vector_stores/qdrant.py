@@ -1,4 +1,3 @@
-import contextlib
 from collections.abc import Callable
 from typing import Any, cast
 from uuid import UUID
@@ -284,13 +283,12 @@ class QdrantVectorStore(VectorStoreWithEmbedder[VectorStoreOptions]):
         Raises:
             ValueError: If collection named `self._index_name` is not present in the vector store.
         """
-        with (
-            trace(ids=ids, index_name=self._index_name),
-            contextlib.suppress(KeyError),  # it's ok if a point already doesn't exist
-        ):
+        with trace(ids=ids, index_name=self._index_name):
             await self._client.delete(
                 collection_name=self._index_name,
-                points_selector=models.PointIdsList(points=[str(id) for id in ids]),
+                points_selector=models.FilterSelector(
+                    filter=Filter(must=[models.HasIdCondition(has_id=[str(id) for id in ids])])
+                ),
             )
 
     @staticmethod

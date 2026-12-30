@@ -132,8 +132,9 @@ class InMemoryVectorStore(VectorStoreWithEmbedder[VectorStoreOptions]):
             ids: The list of entries' IDs to remove.
         """
         for id in ids:
-            del self._entries[id]
-            del self._embeddings[id]
+            # it's ok if an entry doesn't exist, e.g. a text-only entry in the image store of a hybrid store
+            self._entries.pop(id, None)
+            self._embeddings.pop(id, None)
 
     @traceable
     async def list(

@@ -10,6 +10,8 @@
 - Raise an error for non-positive batch sizes. A zero batch size previously skipped every input item.
 - Added support for pydantic models in `convert_function_to_function_schema`
 - Fixed `HybridSearchVectorStore.retrieve` returning more than `k` results after fusion (#984)
+- Fixed `InMemoryVectorStore.remove` raising `KeyError` for missing entries, which broke re-ingesting documents into a hybrid store with text and image embeddings
+- Fixed `QdrantVectorStore.remove` leaving entries in the store when a missing ID came before them in the list, with the local (`:memory:`) client
 
 ## 1.6.2 (2026-03-26)
 
