@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import Callable
 from typing import cast
@@ -11,6 +12,7 @@ from ragbits.agents.confirmation import ConfirmationRequest
 from ragbits.agents.exceptions import (
     AgentInvalidPromptInputError,
     AgentMaxTurnsExceededError,
+    AgentToolExecutionError,
     AgentToolNotAvailableError,
     AgentToolNotSupportedError,
 )
@@ -668,6 +670,185 @@ async def test_max_turns_not_exeeded_with_many_tool_calls(llm_multiple_tool_call
 
     assert result.content == "Final response after multiple tool calls"
     assert len(result.tool_calls) == 3
+
+
+@pytest.mark.parametrize("parallel_tool_calling", [False, True])
+@pytest.mark.parametrize("method", [_run, _run_streaming])
+async def test_raises_when_tool_fails(llm_with_tool_call: MockLLM, method: Callable, parallel_tool_calling: bool):
+    """Test that a failing tool ends the run with an error, with and without parallel tool calling."""
+
+    def get_weather(location: str) -> str:
+        raise ValueError(f"no data for {location}")
+
+    agent: Agent = Agent(
+        llm=llm_with_tool_call,
+        prompt=CustomPrompt,
+        tools=[get_weather],
+        default_options=AgentOptions(parallel_tool_calling=parallel_tool_calling),
+    )
+
+    with pytest.raises(AgentToolExecutionError, match="no data for San Francisco"):
+        await asyncio.wait_for(method(agent), timeout=5)
+
+
+async def test_parallel_tool_calls_yield_finished_results_before_error(llm_multiple_tool_calls: MockLLM):
+    """Test that results of tools that finished before another one failed still reach the caller."""
+    finished = asyncio.Event()
+
+    async def get_weather(location: str) -> str:
+        if location == "London":
+            await finished.wait()
+            raise ValueError(f"no data for {location}")
+        return location
+
+    agent: Agent = Agent(
+        llm=llm_multiple_tool_calls,
+        prompt=CustomPrompt,
+        tools=[get_weather],
+        default_options=AgentOptions(parallel_tool_calling=True),
+    )
+
+    results = []
+
+    async def consume() -> None:
+        async for chunk in agent.run_streaming():
+            if isinstance(chunk, ToolCallResult):
+                results.append(chunk.result)
+                if len(results) == 2:
+                    finished.set()
+
+    with pytest.raises(AgentToolExecutionError, match="no data for London"):
+        await asyncio.wait_for(consume(), timeout=5)
+
+    assert sorted(results) == ["New York", "San Francisco"]
+
+
+@pytest.mark.parametrize("method", [_run, _run_streaming])
+async def test_parallel_tool_calls_stop_when_one_fails(llm_multiple_tool_calls: MockLLM, method: Callable):
+    """Test that a failing tool stops the other tools before the error reaches the caller."""
+    running: set[str] = set()
+    others_running = asyncio.Event()
+
+    async def get_weather(location: str) -> str:
+        if location == "London":
+            await others_running.wait()
+            raise ValueError(f"no data for {location}")
+        running.add(location)
+        if len(running) == 2:
+            others_running.set()
+        try:
+            await asyncio.Event().wait()  # runs until cancelled
+        finally:
+            await asyncio.sleep(0)  # the run has to wait for this cleanup
+            running.remove(location)
+        return location
+
+    agent: Agent = Agent(
+        llm=llm_multiple_tool_calls,
+        prompt=CustomPrompt,
+        tools=[get_weather],
+        default_options=AgentOptions(parallel_tool_calling=True),
+    )
+
+    with pytest.raises(AgentToolExecutionError, match="no data for London"):
+        await asyncio.wait_for(method(agent), timeout=5)
+
+    assert not running
+
+
+@pytest.mark.parametrize("method", [_run, _run_streaming])
+async def test_parallel_tool_calls_stop_when_run_is_cancelled(llm_multiple_tool_calls: MockLLM, method: Callable):
+    """Test that cancelling the run stops all of its tools."""
+    running: set[str] = set()
+    all_running = asyncio.Event()
+
+    async def get_weather(location: str) -> str:
+        running.add(location)
+        if len(running) == 3:
+            all_running.set()
+        try:
+            await asyncio.Event().wait()  # runs until cancelled
+        finally:
+            await asyncio.sleep(0)  # the run has to wait for this cleanup
+            running.remove(location)
+        return location
+
+    agent: Agent = Agent(
+        llm=llm_multiple_tool_calls,
+        prompt=CustomPrompt,
+        tools=[get_weather],
+        default_options=AgentOptions(parallel_tool_calling=True),
+    )
+
+    run = asyncio.create_task(method(agent))
+    await asyncio.wait_for(all_running.wait(), timeout=5)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    assert not running
+
+
+@pytest.mark.parametrize("with_post_run_hook", [False, True])
+async def test_parallel_tool_calls_stop_when_stream_is_closed(
+    llm_multiple_tool_calls: MockLLM, with_post_run_hook: bool
+):
+    """Test that closing a stream early stops the tools that are still running, with and without the hooks wrapper."""
+    running: set[str] = set()
+    others_running = asyncio.Event()
+
+    async def get_weather(location: str) -> str:
+        if location == "London":
+            await others_running.wait()
+            return location
+        running.add(location)
+        if len(running) == 2:
+            others_running.set()
+        try:
+            await asyncio.Event().wait()  # runs until cancelled
+        finally:
+            await asyncio.sleep(0)  # closing has to wait for this cleanup
+            running.remove(location)
+        return location
+
+    async def keep_result(result: AgentResult, options: AgentOptions, context: AgentRunContext) -> AgentResult:
+        return result
+
+    agent: Agent = Agent(
+        llm=llm_multiple_tool_calls,
+        prompt=CustomPrompt,
+        tools=[get_weather],
+        hooks=[Hook(event_type=EventType.POST_RUN, callback=keep_result)] if with_post_run_hook else [],
+        default_options=AgentOptions(parallel_tool_calling=True),
+    )
+
+    stream = agent.run_streaming()
+
+    async def read_first_result() -> None:
+        async for chunk in stream:
+            if isinstance(chunk, ToolCallResult):
+                break
+
+    await asyncio.wait_for(read_first_result(), timeout=5)
+    assert running == {"San Francisco", "New York"}
+
+    await asyncio.wait_for(stream.aclose(), timeout=5)
+
+    assert not running
+
+
+async def test_closing_finished_stream_keeps_result(llm_without_tool_call: MockLLM):
+    """Test that closing a stream that has already ended changes nothing."""
+    agent: Agent = Agent(llm=llm_without_tool_call, prompt=CustomPrompt)
+    stream = agent.run_streaming()
+    async for _ in stream:
+        pass
+    content = stream.content
+
+    await stream.aclose()
+
+    assert content
+    assert stream.content == content
 
 
 @pytest.mark.parametrize("method", [_run, _run_streaming])
