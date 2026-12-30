@@ -215,11 +215,13 @@ For use cases where you want to process partial outputs from the LLM as they arr
 the [`Agent`][ragbits.agents.Agent] class supports streaming through the `run_streaming()` method.
 
 This method returns an `AgentResultStreaming` object — an async iterator that yields parts of the LLM response and
-tool-related events in real time.
+tool-related events in real time. If the model streams reasoning, the iterator yields it separately from the
+final reply. Check for `Reasoning` before `str` because `Reasoning` is a subclass of `str`.
 
 ```python
 from ragbits.agents import Agent, ToolCall, ToolCallResult
 from ragbits.core.llms import LiteLLM
+from ragbits.core.llms.base import Reasoning
 
 async def main() -> None:
     """Run the weather agent with streaming output."""
@@ -231,6 +233,8 @@ async def main() -> None:
             print(f"Calling tool: {chunk.name}({chunk.arguments})")
         elif isinstance(chunk, ToolCallResult):
             print(f"Tool result: {chunk.result}")
+        elif isinstance(chunk, Reasoning):
+            continue
         elif isinstance(chunk, str):
             print(chunk, end="", flush=True)
 ```

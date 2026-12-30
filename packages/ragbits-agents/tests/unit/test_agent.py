@@ -22,8 +22,8 @@ from ragbits.agents.hooks import (
     PreToolCallback,
     StreamingEvent,
 )
+from ragbits.core.llms.base import Reasoning, Usage, UsageItem
 from ragbits.core.llms.base import ToolCall as ToolCallModel
-from ragbits.core.llms.base import Usage, UsageItem
 from ragbits.core.llms.mock import MockLLM, MockLLMOptions
 from ragbits.core.prompt.prompt import Prompt
 
@@ -1034,6 +1034,35 @@ async def test_pre_run_hook_modifies_input(llm_without_tool_call: MockLLM, metho
 
     # The LLM should receive the modified input
     assert "Modified: original query" in str(result.history)
+
+
+@pytest.mark.parametrize("log_reasoning", [False, True])
+@pytest.mark.parametrize("with_post_run_hook", [False, True])
+async def test_streaming_keeps_reasoning_separate_from_reply(log_reasoning: bool, with_post_run_hook: bool):
+    hook_replies: list[str] = []
+
+    async def capture_reply(result: AgentResult, options: object, context: object) -> AgentResult:
+        hook_replies.append(result.content)
+        return result
+
+    llm = MockLLM(
+        default_options=MockLLMOptions(reasoning_stream=["Check ", "weather"], response_stream=["Sunny", " today"])
+    )
+    agent: Agent = Agent(
+        llm=llm,
+        prompt="Weather assistant",
+        keep_history=True,
+        hooks=[Hook(event_type=EventType.POST_RUN, callback=capture_reply)] if with_post_run_hook else [],
+    )
+
+    result = agent.run_streaming("Forecast?", options=AgentOptions(log_reasoning=log_reasoning))
+    reasoning = [chunk async for chunk in result if isinstance(chunk, Reasoning)]
+
+    assert reasoning == ["Check ", "weather"]
+    assert result.content == "Sunny today"
+    assert result.history[-1] == {"role": "assistant", "content": "Sunny today"}
+    assert agent.history == result.history
+    assert hook_replies == (["Sunny today"] if with_post_run_hook else [])
 
 
 @pytest.mark.parametrize("method", [_run, _run_streaming])

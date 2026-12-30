@@ -300,6 +300,9 @@ class AgentResultStreaming(
             item = await self._generator.__anext__()
 
             match item:
+                case Reasoning():
+                    # Reasoning is a str subclass. Forward it without adding it to the reply.
+                    pass
                 case str():
                     self.content += item
                 case ToolCall():
@@ -699,7 +702,7 @@ class Agent(
 
         # Stream all items
         async for item in generator:
-            if isinstance(item, str):
+            if isinstance(item, str) and not isinstance(item, Reasoning):
                 accumulated_content += item
             elif isinstance(item, ToolCallResult):
                 tool_call_results.append(item)
