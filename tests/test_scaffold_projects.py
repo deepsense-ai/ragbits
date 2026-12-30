@@ -615,7 +615,8 @@ with socket.socket() as free:
     free.bind(("127.0.0.1", 0))
     port = free.getsockname()[1]
 running = uvicorn.Server(uvicorn.Config(server.streamable_http_app(), port=port, log_level="error"))
-threading.Thread(target=running.run, daemon=True).start()
+serving = threading.Thread(target=running.run, daemon=True)
+serving.start()
 while not running.started:
     time.sleep(0.05)
 if "MCP_SERVER_URL" not in os.environ:
@@ -631,6 +632,9 @@ async def main():
         "bad": await call_mcp_tool("stock", "lamps"),
     }))
 asyncio.run(main())
+# Python can crash on its way out while another thread still serves.
+running.should_exit = True
+serving.join(timeout=5)
 """
     out = _run(project, probe)
     assert {tool["name"] for tool in out["listed"]["tools"]} == {"stock", "broken"}, "read-only tools by default"

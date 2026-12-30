@@ -20,6 +20,14 @@ import { Icon } from './Icon'
 
 marked.use({ gfm: true, breaks: true })
 
+/**
+ * A text that is only a number and its separator (`6.`, `2026)`) is an answer, but markdown reads
+ * it as a list with one empty item. Escaping the separator keeps it a paragraph.
+ */
+function keepLoneNumber(markdown: string): string {
+    return markdown.replace(/^\s*(\d{1,9})([.)])\s*$/, '$1\\$2')
+}
+
 // Open every rendered link in a new tab, with the usual rel hardening.
 if (typeof window !== 'undefined') {
     DOMPurify.addHook('afterSanitizeAttributes', (node) => {
@@ -33,9 +41,12 @@ if (typeof window !== 'undefined') {
 export function Markdown({
     text,
     className,
+    streaming = false,
 }: {
     text: string
     className?: string
+    /** More text is coming: a lone `1.` is then the start of a list, and stays one as its item arrives. */
+    streaming?: boolean
 }) {
     // DOMPurify's default config permits <img src> from any origin, so markdown from the agent or a
     // shared conversation can beacon the reader's IP/UA on render (no click). Accepted here as the
@@ -45,12 +56,17 @@ export function Markdown({
     // One object per text: React 19 rewrites innerHTML whenever this prop is a new object, which
     // would drop the code-block wrappers on every re-render.
     const html = useMemo(
-        () => ({ __html: DOMPurify.sanitize(marked.parse(text, { async: false })) }),
-        [text]
+        () => ({
+            __html: DOMPurify.sanitize(
+                marked.parse(streaming ? text : keepLoneNumber(text), { async: false })
+            ),
+        }),
+        [text, streaming]
     )
     const body = useRef<HTMLDivElement>(null)
     const [codeBlocks, setCodeBlocks] = useState<HTMLElement[]>([])
     useLayoutEffect(() => {
+        body.current?.querySelectorAll('ol').forEach(fitNumbers)
         const blocks = [...(body.current?.querySelectorAll('pre') ?? [])].map(wrapCodeBlock)
         setCodeBlocks((current) => (current.length === 0 && blocks.length === 0 ? current : blocks))
     }, [html])
@@ -66,6 +82,23 @@ export function Markdown({
             )}
         </>
     )
+}
+
+// Raw HTML may ask for letters or roman numerals (`<ol type="a">`), which base.css's `decimal` would
+// override. CSS cannot tell `a` from `A` in every browser, so the marker is set here.
+const NUMBERINGS: Record<string, string> = {
+    a: 'lower-alpha',
+    A: 'upper-alpha',
+    i: 'lower-roman',
+    I: 'upper-roman',
+}
+
+/** Gives a list the numbering it asks for, and tells base.css the digits of a number too long for the usual indent. */
+function fitNumbers(list: HTMLOListElement) {
+    const numbering = NUMBERINGS[list.type]
+    if (numbering) list.style.listStyleType = numbering
+    const digits = String(list.start + list.children.length - 1).length
+    if (digits > 2) list.style.setProperty('--agui-md-digits', String(digits))
 }
 
 /** The `div.agui-md-code` around `pre`, made once: a second pass (StrictMode) finds it in place. */
@@ -163,5 +196,5 @@ function tokenWords(tokens: Token[]): string {
 
 /** `markdown` as plain text: markers and raw HTML dropped, whitespace collapsed to single spaces. */
 export function plainText(markdown: string): string {
-    return tokenWords(marked.lexer(markdown)).replace(/\s+/g, ' ').trim()
+    return tokenWords(marked.lexer(keepLoneNumber(markdown))).replace(/\s+/g, ' ').trim()
 }

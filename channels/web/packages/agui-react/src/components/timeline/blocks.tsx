@@ -133,7 +133,7 @@ export function TextBlock({ item }: { item: TextItem }) {
     const shown = useSmoothText(item.text, item.streaming)
     return (
         <div className="agui-text">
-            <Markdown text={shown} />
+            <Markdown text={shown} streaming={item.streaming} />
             {item.streaming && <StreamingCaret />}
         </div>
     )
@@ -167,7 +167,7 @@ export function ReasoningBlock({ item }: { item: ReasoningItem }) {
             </button>
             {open ? (
                 <div className="agui-reasoning-body">
-                    <Markdown text={shown} />
+                    <Markdown text={shown} streaming={item.streaming} />
                     {item.streaming && <StreamingCaret />}
                 </div>
             ) : (

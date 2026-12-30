@@ -910,6 +910,25 @@
     margin: 0.5rem 0;
     padding-left: 1.5rem;
 }
+/* A CSS reset (Tailwind's preflight) takes the markers off every list. They are named here, not
+   `revert`ed: the timeline is made of lists too, so the browser would count its levels as well and
+   draw a first-level bullet as the third level's square.
+   Numbers hang in the padding, so a list with long ones (Markdown counts the digits) gets more. */
+.agui-md ol {
+    --agui-md-digits: 0;
+    padding-left: max(1.5rem, calc(var(--agui-md-digits) * 1ch + 0.75em));
+    list-style: decimal;
+}
+.agui-md ul {
+    list-style: disc;
+}
+.agui-md li ul {
+    list-style: circle;
+}
+/* A task's checkbox stands in for its bullet. With blank lines between the items it sits in a `p`. */
+.agui-md ul > li:has(> input[type='checkbox'], > p > input[type='checkbox']) {
+    list-style: none;
+}
 .agui-md li {
     margin: 0.125rem 0;
 }

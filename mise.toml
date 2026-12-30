@@ -75,7 +75,7 @@ run = "npm ci --no-audit --no-fund && npm run build --workspace=apps/chat"
 [tasks."console:build"]
 description = "Rebuild the operator console the launcher embeds (launcher/console/dist) when its sources changed"
 dir = "launcher/console"
-sources = ["src/**/*", "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json"]
+sources = ["src/**/*", "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "../../channels/web/packages/*/src/**/*", "../../extensions/rb2-pets/src/rb2/pets/ui/src/**/*"]
 outputs = ["dist/index.html"]
 run = "npm ci --no-audit --no-fund && npm run build"
 
