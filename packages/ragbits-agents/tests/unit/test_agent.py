@@ -789,6 +789,68 @@ async def test_parallel_tool_calls_stop_when_run_is_cancelled(llm_multiple_tool_
     assert not running
 
 
+@pytest.mark.parametrize("with_post_run_hook", [False, True])
+async def test_parallel_tool_calls_stop_when_stream_is_closed(
+    llm_multiple_tool_calls: MockLLM, with_post_run_hook: bool
+):
+    """Test that closing a stream early stops the tools that are still running, with and without the hooks wrapper."""
+    running: set[str] = set()
+    others_running = asyncio.Event()
+
+    async def get_weather(location: str) -> str:
+        if location == "London":
+            await others_running.wait()
+            return location
+        running.add(location)
+        if len(running) == 2:
+            others_running.set()
+        try:
+            await asyncio.Event().wait()  # runs until cancelled
+        finally:
+            await asyncio.sleep(0)  # closing has to wait for this cleanup
+            running.remove(location)
+        return location
+
+    async def keep_result(result: AgentResult, options: AgentOptions, context: AgentRunContext) -> AgentResult:
+        return result
+
+    agent: Agent = Agent(
+        llm=llm_multiple_tool_calls,
+        prompt=CustomPrompt,
+        tools=[get_weather],
+        hooks=[Hook(event_type=EventType.POST_RUN, callback=keep_result)] if with_post_run_hook else [],
+        default_options=AgentOptions(parallel_tool_calling=True),
+    )
+
+    stream = agent.run_streaming()
+
+    async def read_first_result() -> None:
+        async for chunk in stream:
+            if isinstance(chunk, ToolCallResult):
+                break
+
+    await asyncio.wait_for(read_first_result(), timeout=5)
+    assert running == {"San Francisco", "New York"}
+
+    await asyncio.wait_for(stream.aclose(), timeout=5)
+
+    assert not running
+
+
+async def test_closing_finished_stream_keeps_result(llm_without_tool_call: MockLLM):
+    """Test that closing a stream that has already ended changes nothing."""
+    agent: Agent = Agent(llm=llm_without_tool_call, prompt=CustomPrompt)
+    stream = agent.run_streaming()
+    async for _ in stream:
+        pass
+    content = stream.content
+
+    await stream.aclose()
+
+    assert content
+    assert stream.content == content
+
+
 @pytest.mark.parametrize("method", [_run, _run_streaming])
 async def test_agent_run_with_tool_choice_none(llm_no_tool_call_when_none: MockLLM, method: Callable):
     """Test agent run with tool_choice set to 'none'."""
