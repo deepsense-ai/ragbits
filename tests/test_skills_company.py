@@ -123,6 +123,22 @@ async def test_add_contrib_and_remove(company, tenant: str) -> None:
     assert await company.added_names(tenant, "bob") == set()
 
 
+async def test_add_counts_is_how_many_people_have_each_skill_now(company, tenant: str, tenant2: str) -> None:
+    await company.sync(tenant, "contrib", "c1", [mirrored("deploy"), mirrored("review")])
+
+    await company.add(tenant, "alice", "deploy")
+    await company.add(tenant, "bob", "deploy")
+    assert (await company.add_counts(tenant))["deploy"] == 2
+
+    await company.add(tenant, "bob", "deploy")
+    assert (await company.add_counts(tenant))["deploy"] == 2
+
+    await company.remove(tenant, "bob", "deploy")
+    counts = await company.add_counts(tenant)
+    assert (counts["deploy"], counts["review"]) == (1, 0)
+    assert (await company.add_counts(tenant2))["deploy"] == 0
+
+
 @pytest.mark.parametrize("name", ["review", "unknown"])
 async def test_add_core_or_unknown_raises_not_published(company, tenant: str, name: str) -> None:
     await company.sync(tenant, "core", "k1", [mirrored("review")])

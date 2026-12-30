@@ -117,6 +117,8 @@ Ragbits v1 has its own history on the `v1` branch.
 - `rb2.connections.GITHUB`: a personal GitHub connection through a GitHub App's user authorization
   (or an OAuth App), with `OAuth2ProviderConfig.token_request_headers` for providers that answer the
   token endpoint in another format unless asked.
+- The skills panel shows how many people added each contrib skill; `GET /api/skills/company` returns
+  it as `counts.installs`.
 
 ### Fixed
 

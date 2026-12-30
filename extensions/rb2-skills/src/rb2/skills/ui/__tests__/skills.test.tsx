@@ -489,6 +489,21 @@ describe('SkillsPanel marketplace', () => {
         }
     })
 
+    it('says how many people added a skill, and nothing for none or without counts', () => {
+        panel({
+            company: [
+                company({ name: 'many', counts: { votes: null, installs: 12 } }),
+                company({ name: 'one', counts: { votes: null, installs: 1 } }),
+                company({ name: 'none', counts: { votes: null, installs: 0 } }),
+                company({ name: 'uncounted', counts: null }),
+            ],
+        })
+        expect(screen.getByTestId('installs-many')).toHaveTextContent(/^12 installs$/)
+        expect(screen.getByTestId('installs-one')).toHaveTextContent(/^1 install$/)
+        expect(screen.queryByTestId('installs-none')).toBeNull()
+        expect(screen.queryByTestId('installs-uncounted')).toBeNull()
+    })
+
     it('gives every row an Open button and no publish or manage action', () => {
         panel({ company: [company({ name: 'theirs' }), company({ name: 'mine', mine: true, status: 'in_review', submission: submission({}) })], publishing: true, ...withPage })
         const open = screen.getByRole('button', { name: 'Open theirs' })
@@ -1843,6 +1858,15 @@ describe('SkillPage', () => {
         } finally {
             vi.useRealTimers()
         }
+    })
+
+    it('shows the installs once counted, zero too, while votes are still to come', async () => {
+        onPage(
+            { company: [company({ name: 'review', counts: { votes: null, installs: 0 } })], page: { namespace: 'company', name: 'review', from: 'marketplace' } },
+            detailOf({ name: 'review' })
+        )
+        await screen.findByTestId('file-text-SKILL.md')
+        expect(screen.getByTestId('page-popularity')).toHaveTextContent(/^VotesComing soonInstalls0$/)
     })
 
     it('dates About by the last change in the repo, else by the sync', async () => {
