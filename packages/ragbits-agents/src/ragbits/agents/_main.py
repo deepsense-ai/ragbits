@@ -128,7 +128,8 @@ class AgentOptions(Options, Generic[LLMClientOptionsT]):
     """Whether to log/persist reasoning traces for debugging and evaluation."""
     parallel_tool_calling: bool = False
     """Whether to run the tools concurrently if multiple of them are requested by an LLM. Synchronous tools will be
-    run in a separate thread using `asyncio.to_thread`"""
+    run in a separate thread using `asyncio.to_thread`. If a tool fails or the run is cancelled, the tools that are
+    still running are cancelled."""
 
 
 DepsT = TypeVar("DepsT")
@@ -894,8 +895,9 @@ class Agent(
                 ):
                     await queue.put(tool_result)
 
+            tasks = [asyncio.create_task(consume_tool(tool)) for tool in tool_calls]
+
             async def monitor() -> None:
-                tasks = [asyncio.create_task(consume_tool(tool)) for tool in tool_calls]
                 try:
                     await asyncio.gather(*tasks)
                 finally:
@@ -903,12 +905,18 @@ class Agent(
                     await queue.put(None)
 
             monitor_task = asyncio.create_task(monitor())
-            while True:
-                item = await queue.get()
-                if item is None:
-                    break
-                yield item
-            await monitor_task  # re-raises the error of a failed tool
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    yield item
+                await monitor_task  # re-raises the error of a failed tool
+            finally:
+                # If the run ends early, stop the tools that are still running and wait for them.
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(monitor_task, *tasks, return_exceptions=True)
 
         else:
             for tool_call in tool_calls:

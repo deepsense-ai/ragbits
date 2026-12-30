@@ -724,6 +724,72 @@ async def test_parallel_tool_calls_yield_finished_results_before_error(llm_multi
 
 
 @pytest.mark.parametrize("method", [_run, _run_streaming])
+async def test_parallel_tool_calls_stop_when_one_fails(llm_multiple_tool_calls: MockLLM, method: Callable):
+    """Test that a failing tool stops the other tools before the error reaches the caller."""
+    running: set[str] = set()
+    others_running = asyncio.Event()
+
+    async def get_weather(location: str) -> str:
+        if location == "London":
+            await others_running.wait()
+            raise ValueError(f"no data for {location}")
+        running.add(location)
+        if len(running) == 2:
+            others_running.set()
+        try:
+            await asyncio.Event().wait()  # runs until cancelled
+        finally:
+            await asyncio.sleep(0)  # the run has to wait for this cleanup
+            running.remove(location)
+        return location
+
+    agent: Agent = Agent(
+        llm=llm_multiple_tool_calls,
+        prompt=CustomPrompt,
+        tools=[get_weather],
+        default_options=AgentOptions(parallel_tool_calling=True),
+    )
+
+    with pytest.raises(AgentToolExecutionError, match="no data for London"):
+        await asyncio.wait_for(method(agent), timeout=5)
+
+    assert not running
+
+
+@pytest.mark.parametrize("method", [_run, _run_streaming])
+async def test_parallel_tool_calls_stop_when_run_is_cancelled(llm_multiple_tool_calls: MockLLM, method: Callable):
+    """Test that cancelling the run stops all of its tools."""
+    running: set[str] = set()
+    all_running = asyncio.Event()
+
+    async def get_weather(location: str) -> str:
+        running.add(location)
+        if len(running) == 3:
+            all_running.set()
+        try:
+            await asyncio.Event().wait()  # runs until cancelled
+        finally:
+            await asyncio.sleep(0)  # the run has to wait for this cleanup
+            running.remove(location)
+        return location
+
+    agent: Agent = Agent(
+        llm=llm_multiple_tool_calls,
+        prompt=CustomPrompt,
+        tools=[get_weather],
+        default_options=AgentOptions(parallel_tool_calling=True),
+    )
+
+    run = asyncio.create_task(method(agent))
+    await asyncio.wait_for(all_running.wait(), timeout=5)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    assert not running
+
+
+@pytest.mark.parametrize("method", [_run, _run_streaming])
 async def test_agent_run_with_tool_choice_none(llm_no_tool_call_when_none: MockLLM, method: Callable):
     """Test agent run with tool_choice set to 'none'."""
     agent = Agent(
