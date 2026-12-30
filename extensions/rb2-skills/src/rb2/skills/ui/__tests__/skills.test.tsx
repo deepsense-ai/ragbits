@@ -515,6 +515,27 @@ describe('SkillsPanel marketplace', () => {
         expect(screen.queryByRole('button', { name: /Publish|Submit|Details/ })).toBeNull()
     })
 
+    it('sorts by name, or by installs with ties by name, and does not offer votes yet', () => {
+        panel({
+            company: [
+                company({ name: 'uncounted', counts: null }),
+                company({ name: 'some', counts: { votes: null, installs: 3 } }),
+                company({ name: 'most', counts: { votes: null, installs: 12 } }),
+                company({ name: 'also', counts: { votes: null, installs: 3 } }),
+                company({ name: 'none', counts: { votes: null, installs: 0 } }),
+            ],
+        })
+        const sort = screen.getByLabelText('Sort by:')
+        expect(rowNames('company-skill-')).toEqual(['also', 'most', 'none', 'some', 'uncounted'])
+        fireEvent.change(sort, { target: { value: 'popularity' } })
+        expect(rowNames('company-skill-')).toEqual(['most', 'also', 'some', 'none', 'uncounted'])
+        expect(within(sort).getByRole('option', { name: 'Votes (coming soon)' })).toBeDisabled()
+        openTab('Core')
+        expect(screen.queryByLabelText('Sort by:')).toBeNull()
+        openTab('Marketplace')
+        expect(screen.getByLabelText('Sort by:')).toHaveValue('popularity')
+    })
+
     it('filters by search, on or off, and owner', () => {
         panel({
             company: [
