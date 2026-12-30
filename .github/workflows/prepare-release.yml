@@ -38,14 +38,15 @@ jobs:
         with:
           python-version: "3.10"
 
-      - name: Get base version from main branch
+      - name: Get base version from the last stable release
         id: base_version
         run: |
-          # Get the latest version from main branch to use as base for version bump
-          git fetch origin main
-          BASE_VERSION=$(git show origin/main:packages/${{ github.event.inputs.packageName }}/pyproject.toml | grep 'version =' | cut -d '"' -f2 | head -1)
+          # main carries the version of the last nightly build (1.7.0.dev...), which cannot be bumped
+          git fetch origin --tags
+          BASE_VERSION=$(git tag -l 'v1.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 | cut -c2-)
+          test -n "$BASE_VERSION"
           echo "base-version=$BASE_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Using base version from main branch: $BASE_VERSION"
+          echo "Using the last stable release as base version: $BASE_VERSION"
 
       - name: Update packages
         id: packages_update
