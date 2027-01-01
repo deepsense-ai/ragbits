@@ -474,3 +474,19 @@ async def test_create_router_from_self_and_options():
     model_config_with_limits = cast(dict[str, Any], router_with_limits.model_list[0])
     assert model_config_with_limits["litellm_params"]["tpm"] == 1000
     assert model_config_with_limits["litellm_params"]["rpm"] == 60
+
+
+async def test_stream_preserves_provider_usage_without_choices() -> None:
+    """A final accounting chunk has no delta and overrides local token estimates."""
+    llm = LiteLLM(api_key="test_key")
+    response = MagicMock()
+    response.__aiter__.return_value = [
+        MagicMock(choices=[MagicMock(delta=MagicMock(content="Hi", reasoning_content=None, tool_calls=None))]),
+        MagicMock(choices=[], usage=Usage(prompt_tokens=20, completion_tokens=10, total_tokens=30)),
+    ]
+    with patch.object(llm, "_get_litellm_response", AsyncMock(return_value=response)):
+        stream = await llm._call_streaming(MockPrompt("Hello"), LiteLLMOptions())
+        assert [chunk async for chunk in stream] == [
+            {"response": "Hi", "reasoning": False},
+            {"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}},
+        ]
