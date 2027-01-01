@@ -331,6 +331,11 @@ class LiteLLM(LLM[LiteLLMOptions], LazyLiteLLM):
             tool_calls: list[dict] = []
 
             async for item in response:
+                if usage := getattr(item, "usage", None):
+                    provider_calculated_usage = usage
+                if not item.choices:
+                    continue
+
                 reasoning_content = getattr(item.choices[0].delta, "reasoning_content", None)
                 if content := item.choices[0].delta.content or reasoning_content:
                     output_tokens += 1
@@ -360,15 +365,14 @@ class LiteLLM(LLM[LiteLLMOptions], LazyLiteLLM):
                         tool_calls[tool_call_chunk.index]["name"] += tool_call_chunk.function.name or ""  # type: ignore[union-attr]
                         tool_calls[tool_call_chunk.index]["arguments"] += tool_call_chunk.function.arguments or ""  # type: ignore[union-attr]
 
-                if usage := getattr(item, "usage", None):
-                    provider_calculated_usage = usage
-
             total_tokens = input_tokens + output_tokens
 
             if provider_calculated_usage:
-                input_tokens = provider_calculated_usage.prompt_tokens
-                output_tokens = provider_calculated_usage.completion_tokens
-                total_tokens = provider_calculated_usage.total_tokens
+                input_tokens, output_tokens, total_tokens = (
+                    provider_calculated_usage.prompt_tokens,
+                    provider_calculated_usage.completion_tokens,
+                    provider_calculated_usage.total_tokens,
+                )
 
             if tool_calls:
                 yield {"tool_calls": tool_calls}
